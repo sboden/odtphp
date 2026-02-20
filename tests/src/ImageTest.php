@@ -1,6 +1,6 @@
 <?php
 
-namespace Drupal\Tests\Odtphp;
+namespace Odtphp\Tests;
 
 use PHPUnit\Framework\TestCase;
 use Odtphp\Odf;

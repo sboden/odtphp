@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Drupal\Tests\Odtphp;
+namespace Odtphp\Tests;
 
 use Odtphp\Odf;
 use Odtphp\Exceptions\OdfException;
@@ -71,7 +71,7 @@ class CustomPropertyExistsTest extends TestCase {
     $this->assertTrue($odf->customPropertyExists('Author'));
 
     // Modify the property.
-    $odf->setCustomProperty('Author', 'John Doe');
+    $odf->updateCustomProperty('Author', 'John Doe');
 
     // Verify property still exists after modifying.
     $this->assertTrue($odf->customPropertyExists('Author'));

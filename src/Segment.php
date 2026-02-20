@@ -12,13 +12,10 @@ use Odtphp\Exceptions\OdfException;
 /**
  * Class for handling templating segments with ODT files.
  *
- * You need PHP 8.1 at least.
- * You need Zip Extension or PclZip library.
- * Encoding: ISO-8859-1.
+ * Requires PHP 8.1+ and either the Zip extension or the PclZip library.
  *
  * @copyright GPL License 2008 - Julien Pauli - Cyril PIERRE de GEYER - Anaska (http://www.anaska.com)
  * @license http://www.gnu.org/copyleft/gpl.html GPL License
- * @version 1.3
  */
 class Segment implements \IteratorAggregate, \Countable {
   /**
@@ -114,7 +111,6 @@ class Segment implements \IteratorAggregate, \Countable {
    * @return int
    *   Number of children in the segment.
    */
-  #[\ReturnTypeWillChange]
   public function count(): int {
     return count($this->children);
   }
@@ -125,7 +121,6 @@ class Segment implements \IteratorAggregate, \Countable {
    * @return \RecursiveIteratorIterator
    *   Iterator for the segment's children.
    */
-  #[\ReturnTypeWillChange]
   public function getIterator(): \RecursiveIteratorIterator {
     return new \RecursiveIteratorIterator(new SegmentIterator($this->children), 1);
   }
@@ -154,7 +149,8 @@ class Segment implements \IteratorAggregate, \Countable {
         $child->manifestVars = [];
       }
     }
-    $reg = "/\[!--\sBEGIN\s$this->name\s--\](.*)\[!--\sEND\s$this->name\s--\]/smU";
+    $safeName = preg_quote($this->name, '/');
+    $reg = "/\[!--\sBEGIN\s$safeName\s--\](.*)\[!--\sEND\s$safeName\s--\]/smU";
     $this->xmlParsed = preg_replace($reg, '$1', $this->xmlParsed);
     return $this->xmlParsed;
   }
@@ -168,7 +164,7 @@ class Segment implements \IteratorAggregate, \Countable {
    * @return $this
    *   The current segment instance.
    */
-  protected function analyseChildren($xml): self {
+  protected function analyseChildren(string $xml): self {
     $reg2 = "#\[!--\sBEGIN\s([\S]*)\s--\](.*)\[!--\sEND\s(\\1)\s--\]#smU";
     preg_match_all($reg2, $xml, $matches);
     for ($i = 0, $size = count($matches[0]); $i < $size; $i++) {
@@ -200,7 +196,7 @@ class Segment implements \IteratorAggregate, \Countable {
    * @return $this
    *   The current segment instance.
    */
-  public function setVars($key, $value, $encode = TRUE, $charset = 'UTF-8'): self {
+  public function setVars(string $key, string|null $value, bool $encode = TRUE, string $charset = 'UTF-8'): self {
     if (strpos($this->xml, $this->odf->getConfig('DELIMITER_LEFT') . $key . $this->odf->getConfig('DELIMITER_RIGHT')) === FALSE) {
       throw new SegmentException("var $key not found in {$this->getName()}");
     }
@@ -236,6 +232,7 @@ class Segment implements \IteratorAggregate, \Countable {
    */
   public function setImage($key, $value, $page = -1, $width = NULL, $height = NULL, $offsetX = NULL, $offsetY = NULL): self {
     $filename = strtok(strrchr($value, '/'), '/.');
+    $filenameSafe = htmlspecialchars((string) $filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
     $file = substr(strrchr($value, '/'), 1);
     $size = getimagesize($value);
     if ($size === FALSE) {
@@ -248,7 +245,7 @@ class Segment implements \IteratorAggregate, \Countable {
     }
     $anchor = $page == -1 ? 'text:anchor-type="as-char"' : "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}cm\" svg:y=\"{$offsetY}cm\"";
     $xml = <<<IMG
-<draw:frame draw:style-name="fr1" draw:name="$filename" {$anchor} svg:width="{$width}cm" svg:height="{$height}cm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
+<draw:frame draw:style-name="fr1" draw:name="$filenameSafe" {$anchor} svg:width="{$width}cm" svg:height="{$height}cm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
 IMG;
     $this->images[$value] = $file;
     $this->manifestVars[] = $file;
@@ -297,7 +294,7 @@ IMG;
       return call_user_func_array([$this, 'setVars'], $args);
     }
     catch (SegmentException $e) {
-      throw new SegmentException("method $meth nor var $meth exist");
+      throw new SegmentException("method $meth nor var $meth exist", 0, $e);
     }
   }
 
@@ -323,7 +320,7 @@ IMG;
    * @throws \Odtphp\Exceptions\SegmentException
    *   If the segment does not exist.
    */
-  public function setSegment($name): Segment {
+  public function setSegment(string $name): Segment {
     if (!isset($this->children[$name])) {
       throw new SegmentException("Segment '$name' does not exist");
     }

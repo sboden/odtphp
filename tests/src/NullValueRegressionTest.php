@@ -1,15 +1,26 @@
 <?php
 
-namespace Drupal\Tests\Odtphp;
+namespace Odtphp\Tests;
 
-use PHPUnit\Framework\TestCase;
 use Odtphp\Odf;
 use ReflectionClass;
-use ReflectionMethod;
 
 require_once 'OdtTestCase.php';
 
 class NullValueRegressionTest extends OdtTestCase {
+
+    private Odf $odf;
+    private \ReflectionMethod $method;
+
+    protected function setUp(): void {
+        parent::setUp();
+        $this->odf = new Odf(
+            __DIR__ . '/files/input/BasicTest1.odt',
+            $this->odfPhpZipConfig()
+        );
+        $this->method = (new ReflectionClass($this->odf))
+            ->getMethod('recursiveHtmlspecialchars');
+    }
 
     /**
      * Test that demonstrates the behavior that was fixed.
@@ -17,19 +28,10 @@ class NullValueRegressionTest extends OdtTestCase {
      * without throwing errors, which was the issue before the fix.
      */
     public function testNullValueHandlingAfterFix(): void {
-        $config = $this->odfPhpZipConfig();
-        $input_file = __DIR__ . '/files/input/BasicTest1.odt';
-        $odf = new Odf($input_file, $config);
-
-        // Test the current behavior (after the fix)
-        $reflection = new ReflectionClass($odf);
-        $method = $reflection->getMethod('recursiveHtmlspecialchars');
-
-        // These calls should not throw any errors after the fix
-        $result = $method->invoke($odf, null);
+        $result = $this->method->invoke($this->odf, null);
         $this->assertEquals('', $result);
 
-        $result = $method->invoke($odf, [null, 'test', null]);
+        $result = $this->method->invoke($this->odf, [null, 'test', null]);
         $this->assertEquals(['', 'test', ''], $result);
     }
 
@@ -38,48 +40,31 @@ class NullValueRegressionTest extends OdtTestCase {
      * This shows that setVars and setVariable methods work correctly with null values.
      */
     public function testIntegrationBehaviorAfterFix(): void {
-        $config = $this->odfPhpZipConfig();
-        $input_file = __DIR__ . '/files/input/BasicTest1.odt';
-        $odf = new Odf($input_file, $config);
+        $this->odf->setVars('titre', null, true, 'UTF-8');
+        $this->odf->setVariable('message', null, true);
 
-        // Test that setVars works with null values and encoding enabled
-        $odf->setVars('titre', null, true, 'UTF-8');
-
-        // Test that setVariable works with null values
-        $odf->setVariable('message', null, true);
-
-        // Test that both variables were set (as empty strings after encoding)
-        $this->assertTrue($odf->variableExists('titre'));
-        $this->assertTrue($odf->variableExists('message'));
+        $this->assertTrue($this->odf->variableExists('titre'));
+        $this->assertTrue($this->odf->variableExists('message'));
     }
 
     /**
      * Test that demonstrates the behavior with various edge cases that were problematic before the fix.
      */
     public function testEdgeCaseHandlingAfterFix(): void {
-        $config = $this->odfPhpZipConfig();
-        $input_file = __DIR__ . '/files/input/BasicTest1.odt';
-        $odf = new Odf($input_file, $config);
-
-        $reflection = new ReflectionClass($odf);
-        $method = $reflection->getMethod('recursiveHtmlspecialchars');
-
-        // Test various edge cases that would have caused issues before the fix
-        $edgeCases = [
-            null,
-            [null],
-            [null, null, null],
-            ['test', null, 'value'],
-            [null, 'test', null],
-            [[null], 'test'],
-            ['test', [null]],
-            [[null, 'test'], null],
+        $edgeCasesExpected = [
+            [null,                      ''],
+            [[null],                    ['']],
+            [[null, null, null],        ['', '', '']],
+            [['test', null, 'value'],   ['test', '', 'value']],
+            [[null, 'test', null],      ['', 'test', '']],
+            [[[null], 'test'],          [[''], 'test']],
+            [['test', [null]],          ['test', ['']]],
+            [[[null, 'test'], null],    [['', 'test'], '']],
         ];
 
-        foreach ($edgeCases as $case) {
-            $result = $method->invoke($odf, $case);
-            // Just verify it doesn't throw an error and returns something
-            $this->assertNotNull($result, "Failed for case: " . var_export($case, true));
+        foreach ($edgeCasesExpected as [$case, $expected]) {
+            $result = $this->method->invoke($this->odf, $case);
+            $this->assertEquals($expected, $result, "Failed for case: " . var_export($case, true));
         }
     }
 
@@ -87,15 +72,6 @@ class NullValueRegressionTest extends OdtTestCase {
      * Test that demonstrates the behavior with complex nested structures.
      */
     public function testComplexNestedStructuresAfterFix(): void {
-        $config = $this->odfPhpZipConfig();
-        $input_file = __DIR__ . '/files/input/BasicTest1.odt';
-        $odf = new Odf($input_file, $config);
-
-        $reflection = new ReflectionClass($odf);
-        $method = $reflection->getMethod('recursiveHtmlspecialchars');
-
-
-        // Test with complex nested structure containing nulls
         $complexStructure = [
             'users' => [
                 [
@@ -111,7 +87,7 @@ class NullValueRegressionTest extends OdtTestCase {
                     'email' => 'jane@example.com',
                     'preferences' => null
                 ],
-                null, // This would have been problematic before the fix
+                null,
                 [
                     'name' => 'Bob',
                     'email' => 'bob@example.com',
@@ -129,15 +105,13 @@ class NullValueRegressionTest extends OdtTestCase {
             ]
         ];
 
-        $result = $method->invoke($odf, $complexStructure);
-        
-        // Verify the structure is processed correctly
+        $result = $this->method->invoke($this->odf, $complexStructure);
+
         $this->assertIsArray($result);
         $this->assertArrayHasKey('users', $result);
         $this->assertArrayHasKey('settings', $result);
         $this->assertArrayHasKey('metadata', $result);
-        
-        // Verify null values are converted to empty strings
+
         $this->assertEquals('', $result['settings']);
         $this->assertEquals('', $result['metadata']['author']);
     }
@@ -146,15 +120,6 @@ class NullValueRegressionTest extends OdtTestCase {
      * Test that demonstrates the behavior with different data types.
      */
     public function testDataTypeHandlingAfterFix(): void {
-        $config = $this->odfPhpZipConfig();
-        $input_file = __DIR__ . '/files/input/BasicTest1.odt';
-        $odf = new Odf($input_file, $config);
-
-        $reflection = new ReflectionClass($odf);
-        $method = $reflection->getMethod('recursiveHtmlspecialchars');
-
-
-        // Test with different data types including null
         $mixedData = [
             'string' => 'test',
             'null' => null,
@@ -168,9 +133,8 @@ class NullValueRegressionTest extends OdtTestCase {
             'nested_null' => [['deep' => null]]
         ];
 
-        $result = $method->invoke($odf, $mixedData);
-        
-        // Verify all values are processed without errors
+        $result = $this->method->invoke($this->odf, $mixedData);
+
         $this->assertEquals('test', $result['string']);
         $this->assertEquals('', $result['null']);
         $this->assertEquals('123', $result['integer']);
@@ -187,15 +151,6 @@ class NullValueRegressionTest extends OdtTestCase {
      * Test that demonstrates the behavior with HTML special characters and null values mixed.
      */
     public function testHtmlSpecialCharsWithNullsAfterFix(): void {
-        $config = $this->odfPhpZipConfig();
-        $input_file = __DIR__ . '/files/input/BasicTest1.odt';
-        $odf = new Odf($input_file, $config);
-
-        $reflection = new ReflectionClass($odf);
-        $method = $reflection->getMethod('recursiveHtmlspecialchars');
-
-
-        // Test with HTML special characters mixed with null values
         $htmlWithNulls = [
             'safe_text' => 'Normal text',
             'null_value' => null,
@@ -217,17 +172,15 @@ class NullValueRegressionTest extends OdtTestCase {
             ]
         ];
 
-        $result = $method->invoke($odf, $htmlWithNulls);
-        
-        // Verify HTML is properly encoded
+        $result = $this->method->invoke($this->odf, $htmlWithNulls);
+
         $this->assertEquals('&lt;script&gt;alert(&quot;test&quot;)&lt;/script&gt;', $result['html_script']);
         $this->assertEquals('&amp;lt;test&amp;gt;', $result['html_entities']);
         $this->assertEquals('&lt;div&gt;Content&lt;/div&gt;', $result['mixed_array']['html']);
         $this->assertEquals('&lt;p&gt;Paragraph&lt;/p&gt;', $result['nested_html']['level1']['level2']['content']);
-        
-        // Verify null values are converted to empty strings
+
         $this->assertEquals('', $result['null_value']);
         $this->assertEquals('', $result['mixed_array']['null']);
         $this->assertEquals('', $result['nested_html']['level1']['level2']['null_content']);
     }
-} 
+}

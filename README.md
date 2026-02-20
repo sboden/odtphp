@@ -70,11 +70,11 @@ $odt->saveToDisk('invoice.odt');
 
 ### Custom Properties
 
-You can set custom document properties in your ODT file using the `setCustomProperty()` method:
+You can update custom document properties in your ODT file using the `updateCustomProperty()` method:
 
 ```php
-$odf->setCustomProperty('Author', 'John Doe');
-$odf->setCustomProperty('Version', '1.0');
+$odf->updateCustomProperty('Author', 'John Doe');
+$odf->updateCustomProperty('Version', '1.0');
 ```
 
 Important notes about custom properties:
@@ -86,22 +86,22 @@ Important notes about custom properties:
 - Properties must exist in the document before they can be set.
 - Setting custom properties works when using LibreOffice/OpenOffice only. It seems to fail using Microsoft Word as 
   Microsoft Word does not update the custom property values upon opening an ODT file.
-- Newlines are not supported in custom property values because the LibreOffice GUI does not allow newlines. 
-  setCustomProperty() will happily insert newlines and the newlines will also be outputted, but this 
+- Newlines are not supported in custom property values because the LibreOffice GUI does not allow newlines.
+  updateCustomProperty() will happily insert newlines and the newlines will also be outputted, but this
   "unofficial" functionality which may be blocked in the future by ODT.
 
 Examples:
 ```php
 // Basic string properties
-$odf->setCustomProperty('Author', 'John Doe');
-$odf->setCustomProperty('Department', 'Engineering');
+$odf->updateCustomProperty('Author', 'John Doe');
+$odf->updateCustomProperty('Department', 'Engineering');
 
 // Dates should use YYYY-MM-DD format
-$odf->setCustomProperty('Creation Date', '2024-01-20');
+$odf->updateCustomProperty('Creation Date', '2024-01-20');
 
 // Special characters are encoded by default
-$odf->setCustomProperty('Note', '<important> & urgent');  // Will be encoded
-$odf->setCustomProperty('Note', '<important> & urgent', FALSE);  // Won't be encoded
+$odf->updateCustomProperty('Note', '<important> & urgent');  // Will be encoded
+$odf->updateCustomProperty('Note', '<important> & urgent', FALSE);  // Won't be encoded
 ```
 
 ### Images
@@ -399,8 +399,8 @@ Key points about variables:
 #### Custom Properties
 Custom properties are an official ODT feature for storing (usually) metadata about the document:
 ```php
-$odf->setCustomProperty('Author', 'John Doe');
-$odf->setCustomProperty('Version', '1.0');
+$odf->updateCustomProperty('Author', 'John Doe');
+$odf->updateCustomProperty('Version', '1.0');
 ```
 
 Key points about custom properties:
@@ -585,6 +585,29 @@ v4 is that you have to consciously do the upgrade, and you have to test.
 
 - `Dockerfile.test` and `run-tests-multi-php.sh` added for running the test
   suite against PHP 8.1 – 8.4 via Docker without changing the host environment.
+
+**Deprecations (soft — still callable, removed in a future version):**
+
+- **`setCustomProperty()` renamed to `updateCustomProperty()`.**
+  `setCustomProperty()` is kept as a deprecated pass-through alias and will be
+  removed in a future release. Update call sites now:
+  ```php
+  // deprecated
+  $odf->setCustomProperty('Author', 'John Doe');
+  // use instead
+  $odf->updateCustomProperty('Author', 'John Doe');
+  ```
+  The rename makes the semantics explicit: the property must already exist in
+  the document — it is *updated*, not created.
+
+- **`Odf::mergeAndValidateConfig()` replaced by `mergeConfig()`.**
+  This is a `private` method, so it only affects subclasses that called it via
+  reflection. The new `mergeConfig()` uses `array_replace()` rather than a
+  manual `foreach` loop and drops the misleading "validate" label (actual
+  validation still happens in `validateTemporaryDirectory()` and
+  `validateZipProxy()`). `mergeAndValidateConfig()` now delegates to
+  `mergeConfig()` and carries a `@deprecated` tag; remove any reflection-based
+  calls that target it.
 
 #### From v3.0.3 to v3.2.1
 There should be no issues upgrading; only new functionality and small bugfixes

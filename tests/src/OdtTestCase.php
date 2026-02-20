@@ -1,6 +1,6 @@
 <?php
 
-namespace Drupal\Tests\Odtphp;
+namespace Odtphp\Tests;
 
 use PHPUnit\Framework\TestCase;
 use DOMDocument;
@@ -46,9 +46,11 @@ class OdtTestCase extends TestCase {
       if (($index = $zip->locateName($dataFile)) !== FALSE) {
         // Index found! Now read it to a string
         $text = $zip->getFromIndex($index);
+        // Close before returning so the handle is never leaked.
+        $zip->close();
         // Load XML from a string
         // Ignore errors and warnings
-        $doc = new DOMDocument(); 
+        $doc = new DOMDocument();
         $rcode = $doc->loadXML($text,
           LIBXML_NOENT | LIBXML_XINCLUDE | LIBXML_NOERROR | LIBXML_NOWARNING);
         // Remove XML formatting tags and return the text
@@ -62,7 +64,7 @@ class OdtTestCase extends TestCase {
   }
 
 
-  function odtFilesAreIdentical($file1, $file2)
+  protected function odtFilesAreIdentical($file1, $file2)
   {
     // Ensure both files exist
     if (!file_exists($file1)) {

@@ -9,7 +9,6 @@ use Odtphp\Zip\PclZipProxy;
 use Odtphp\Zip\PhpZipProxy;
 use Odtphp\Zip\ZipInterface;
 use Odtphp\Segment;
-use Odtphp\Attributes\AllowDynamicProperties;
 
 /**
  * ODT (OpenDocument Text) templating class.
@@ -21,7 +20,6 @@ use Odtphp\Attributes\AllowDynamicProperties;
  * @license GPL
  * @copyright 2008 - Julien Pauli - Cyril PIERRE de GEYER - Anaska
  */
-#[AllowDynamicProperties]
 class Odf {
   /**
    * Zip file handler.
@@ -129,7 +127,7 @@ class Odf {
     array $config = [],
   ) {
     // Merge and validate configuration.
-    $this->config = $this->mergeAndValidateConfig($config);
+    $this->config = $this->mergeConfig($config);
 
     // Set default temporary directory if not provided.
     if ($this->config['PATH_TO_TMP'] === NULL) {
@@ -145,7 +143,23 @@ class Odf {
   }
 
   /**
+   * Merge configuration options.
+   *
+   * @param array<string, mixed> $config
+   *   User-provided configuration.
+   *
+   * @return array<string, mixed>
+   *   Configuration array with user values merged over defaults.
+   */
+  private function mergeConfig(array $config): array {
+    return array_replace($this->config, $config);
+  }
+
+  /**
    * Merge and validate configuration options.
+   *
+   * @deprecated Use mergeConfig() instead. This method will be removed in a
+   *   future version.
    *
    * @param array<string, mixed> $config
    *   User-provided configuration.
@@ -157,15 +171,7 @@ class Odf {
    *   If configuration is invalid or cannot be processed.
    */
   private function mergeAndValidateConfig(array $config): array {
-    // Start with default configuration.
-    $mergedConfig = $this->config;
-
-    // Merge user configuration.
-    foreach ($config as $key => $value) {
-      $mergedConfig[$key] = $value;
-    }
-
-    return $mergedConfig;
+    return $this->mergeConfig($config);
   }
 
   /**
@@ -387,7 +393,8 @@ class Odf {
    *   TRUE if the variable exists in the document, FALSE otherwise.
    */
   public function variableExists(string $key): bool {
-    return strpos($this->contentXml, $this->config['DELIMITER_LEFT'] . $key . $this->config['DELIMITER_RIGHT']) !== FALSE;
+    $tag = $this->config['DELIMITER_LEFT'] . $key . $this->config['DELIMITER_RIGHT'];
+    return str_contains($this->contentXml, $tag) || str_contains($this->stylesXml, $tag);
   }
 
   /**
@@ -417,6 +424,7 @@ class Odf {
   public function setImage(string $key, string $value, int $page = -1, int|null $width = NULL, int|null $height = NULL, int|null $offsetX = NULL, int|null $offsetY = NULL): self {
     $file = basename($value);
     $filename = pathinfo($file, PATHINFO_FILENAME);
+    $filenameSafe = htmlspecialchars($filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
     $size = @getimagesize($value);
     if ($size === FALSE) {
       throw new OdfException("Invalid image: '$value'");
@@ -428,7 +436,7 @@ class Odf {
     }
     $anchor = $page === -1 ? 'text:anchor-type="as-char"' : "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}cm\" svg:y=\"{$offsetY}cm\"";
     $xml = <<<IMG
-<draw:frame draw:style-name="fr1" draw:name="$filename" {$anchor} svg:width="{$width}cm" svg:height="{$height}cm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
+<draw:frame draw:style-name="fr1" draw:name="$filenameSafe" {$anchor} svg:width="{$width}cm" svg:height="{$height}cm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
 IMG;
 
     $this->images[$value] = $file;
@@ -463,6 +471,7 @@ IMG;
   public function setImageMm(string $key, string $value, int $page = -1, float|null $width = NULL, float|null $height = NULL, float $offsetX = 0, float $offsetY = 0): self {
     $file = basename($value);
     $filename = pathinfo($file, PATHINFO_FILENAME);
+    $filenameSafe = htmlspecialchars($filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
     $size = @getimagesize($value);
     if ($size === FALSE) {
       throw new OdfException("Invalid image: '$value'");
@@ -485,7 +494,7 @@ IMG;
         "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}mm\" svg:y=\"{$offsetY}mm\"";
 
     $xml = <<<IMG
-<draw:frame draw:style-name="fr1" draw:name="$filename" {$anchor} svg:width="{$width}mm" svg:height="{$height}mm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
+<draw:frame draw:style-name="fr1" draw:name="$filenameSafe" {$anchor} svg:width="{$width}mm" svg:height="{$height}mm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
 IMG;
 
     $this->images[$value] = $file;
@@ -520,6 +529,7 @@ IMG;
   public function setImagePixel(string $key, string $value, int $page = -1, float|null $width = NULL, float|null $height = NULL, int $offsetX = 0, int $offsetY = 0): self {
     $file = basename($value);
     $filename = pathinfo($file, PATHINFO_FILENAME);
+    $filenameSafe = htmlspecialchars($filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
     $size = @getimagesize($value);
     if ($size === FALSE) {
       throw new OdfException("Invalid image: '$value'");
@@ -546,7 +556,7 @@ IMG;
         "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetXMm}mm\" svg:y=\"{$offsetYMm}mm\"";
 
     $xml = <<<IMG
-<draw:frame draw:style-name="fr1" draw:name="$filename" {$anchor} svg:width="{$widthMm}mm" svg:height="{$heightMm}mm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
+<draw:frame draw:style-name="fr1" draw:name="$filenameSafe" {$anchor} svg:width="{$widthMm}mm" svg:height="{$heightMm}mm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
 IMG;
 
     $this->images[$value] = $file;
@@ -630,7 +640,7 @@ IMG;
     if (!array_key_exists($segment->getName(), $this->segments)) {
       throw new OdfException($segment->getName() . ' cannot be parsed, has it been set yet?');
     }
-    $string = $segment->getName();
+    $string = preg_quote($segment->getName(), '@');
     $reg = '@\[!--\sBEGIN\s' . $string . '\s--\](.*)\[!--.+END\s' . $string . '\s--\]@smU';
     $this->contentXml = (string) preg_replace($reg, $segment->getXmlParsed(), $this->contentXml);
     // contentXml changed — decoded cache is stale.
@@ -685,7 +695,8 @@ IMG;
    *   TRUE when segment exists, FALSE otherwise.
    */
   public function segmentExists(string $segment): bool {
-    $reg = "#\[!--\sBEGIN\s$segment\s--](.*?)\[!--\sEND\s$segment\s--]#smU";
+    $safe = preg_quote($segment, '#');
+    $reg = "#\[!--\sBEGIN\s$safe\s--](.*?)\[!--\sEND\s$safe\s--]#smU";
     return preg_match($reg, $this->getDecodedContentXml(), $m) != 0;
   }
 
@@ -705,7 +716,8 @@ IMG;
     if (array_key_exists($segment, $this->segments)) {
       return $this->segments[$segment];
     }
-    $reg = "#\[!--\sBEGIN\s$segment\s--\](.*?)\[!--\sEND\s$segment\s--\]#smU";
+    $safe = preg_quote($segment, '#');
+    $reg = "#\[!--\sBEGIN\s$safe\s--\](.*?)\[!--\sEND\s$safe\s--\]#smU";
     if (preg_match($reg, $this->getDecodedContentXml(), $m) == 0) {
       throw new OdfException("'$segment' segment not found in the document");
     }
@@ -730,7 +742,9 @@ IMG;
     if ($file === NULL) {
       $file = $this->filename;
     }
-    copy($this->tmpfile, $file);
+    if (!copy($this->tmpfile, $file)) {
+      throw new OdfException("Failed to save document to '$file'");
+    }
   }
 
   /**
@@ -882,18 +896,21 @@ IMG;
   }
 
   /**
-   * Function to set custom properties in the ODT file's meta.xml.
+   * Update a custom property in the ODT file's meta.xml.
+   *
+   * The property must already exist in the document. To add new custom
+   * properties, use the LibreOffice GUI (File > Properties > Custom Properties).
    *
    * @param string $key
-   *   Name of the variable within the template.
+   *   Name of the custom property to update.
    * @param string $value
-   *   Replacement value for the variable.
+   *   New value for the property.
    * @param bool $encode
    *   Whether to encode special XML characters for safe XML output.
    * @param string $charset
    *   Character set encoding of the input value (defaults to UTF-8).
    */
-  public function setCustomProperty(mixed $key, mixed $value, bool $encode = TRUE, string $charset = 'UTF-8'): self {
+  public function updateCustomProperty(mixed $key, mixed $value, bool $encode = TRUE, string $charset = 'UTF-8'): self {
     if (!is_string($key) || !is_string($value)) {
       throw new OdfException('Key and value must be strings');
     }
@@ -951,6 +968,25 @@ IMG;
     // Defer the actual ZIP write to saveInternal(), consistent with all other setters.
     $this->metaDirty = TRUE;
     return $this;
+  }
+
+  /**
+   * Set a custom property in the ODT file's meta.xml.
+   *
+   * @deprecated Use updateCustomProperty() instead. This method will be
+   *   removed in a future version.
+   *
+   * @param string $key
+   *   Name of the custom property to update.
+   * @param string $value
+   *   New value for the property.
+   * @param bool $encode
+   *   Whether to encode special XML characters for safe XML output.
+   * @param string $charset
+   *   Character set encoding of the input value (defaults to UTF-8).
+   */
+  public function setCustomProperty(mixed $key, mixed $value, bool $encode = TRUE, string $charset = 'UTF-8'): self {
+    return $this->updateCustomProperty($key, $value, $encode, $charset);
   }
 
   /**

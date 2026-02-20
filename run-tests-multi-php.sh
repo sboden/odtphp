@@ -94,8 +94,7 @@ for version in "${VERSIONS[@]}"; do
       --build-arg PHP_VERSION="$version" \
       --tag "$image_tag" \
       --file "$SCRIPT_DIR/Dockerfile.test" \
-      "$SCRIPT_DIR" \
-      --quiet
+      "$SCRIPT_DIR"
   else
     warn "  Reusing cached image ${image_tag}  (use --rebuild to refresh)"
   fi

@@ -1,6 +1,6 @@
 <?php
 
-namespace Drupal\Tests\Odtphp;
+namespace Odtphp\Tests;
 
 use Odtphp\Odf;
 use Odtphp\Exceptions\OdfException;
@@ -44,7 +44,7 @@ class SetCustomPropertyTest extends OdtTestCase
      */
     public function testSetBasicCustomProperty(): void
     {
-        $this->odf->setCustomProperty('Name', 'Anja');
+        $this->odf->updateCustomProperty('Name', 'Anja');
         $metaXml = $this->odf->getMetaXml();
         
         $this->assertStringContainsString('<meta:user-defined meta:name="Name">Anja</meta:user-defined>', $metaXml);
@@ -56,7 +56,7 @@ class SetCustomPropertyTest extends OdtTestCase
      */
     public function testSetDateCustomProperty(): void
     {
-        $this->odf->setCustomProperty('Creation Date', '01/11/9999');
+        $this->odf->updateCustomProperty('Creation Date', '01/11/9999');
         $metaXml = $this->odf->getMetaXml();
         
         $this->assertStringContainsString('<meta:user-defined meta:name="Creation Date" meta:value-type="date">01/11/9999</meta:user-defined>', $metaXml);
@@ -68,7 +68,7 @@ class SetCustomPropertyTest extends OdtTestCase
      */
     public function testSetCustomPropertyWithEncoding(): void
     {
-        $this->odf->setCustomProperty('Name', '<test>&"\'', TRUE);
+        $this->odf->updateCustomProperty('Name', '<test>&"\'', TRUE);
         $metaXml = $this->odf->getMetaXml();
         
         $this->assertStringContainsString('&lt;test&gt;&amp;&quot;&apos;', $metaXml);
@@ -79,7 +79,7 @@ class SetCustomPropertyTest extends OdtTestCase
      */
     public function testSetCustomPropertyWithoutEncoding(): void
     {
-        $this->odf->setCustomProperty('Name', '<test>&"\'', FALSE);
+        $this->odf->updateCustomProperty('Name', '<test>&"\'', FALSE);
         $metaXml = $this->odf->getMetaXml();
         
         $this->assertStringContainsString('<test>&"\'', $metaXml);
@@ -92,7 +92,7 @@ class SetCustomPropertyTest extends OdtTestCase
     {
         $this->expectException(OdfException::class);
         $this->expectExceptionMessage('Key and value must be strings');
-        $this->odf->setCustomProperty(['invalid'], 'value');
+        $this->odf->updateCustomProperty(['invalid'], 'value');
     }
 
     /**
@@ -102,7 +102,7 @@ class SetCustomPropertyTest extends OdtTestCase
     {
         $this->expectException(OdfException::class);
         $this->expectExceptionMessage("Custom property 'NonExistent' not found in meta.xml");
-        $this->odf->setCustomProperty('NonExistent', 'value');
+        $this->odf->updateCustomProperty('NonExistent', 'value');
     }
 
     /**
@@ -140,8 +140,8 @@ class SetCustomPropertyTest extends OdtTestCase
         }
 
         $odf = new Odf(__DIR__ . '/files/input/CustomPropertiesTest.odt', $config);
-        $odf->setCustomProperty('Name', "Snow White");
-        $odf->setCustomProperty('Creation Date', '2100-01-01');
+        $odf->updateCustomProperty('Name', "Snow White");
+        $odf->updateCustomProperty('Creation Date', '2100-01-01');
 
         $output_name = __DIR__ . "/files/output/SetCustomPropertyTest" . $type_name . "Output.odt";
         $odf->saveToDisk($output_name);
