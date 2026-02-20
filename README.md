@@ -13,7 +13,7 @@ A PHP library for creating and manipulating ODT (OpenDocument Text) files.
 Install via Composer:
 
 ```bash
-composer require sboden/odtphp:^3
+composer require sboden/odtphp:^4
 ```
 
 ## Basic Usage
@@ -182,8 +182,37 @@ run-tests.bat
 # script to include the path to php.exe
 ```
 
-You can also run the PHPUnit tests e.g. in PHPStorm, but you have to exclude 
+You can also run the PHPUnit tests e.g. in PHPStorm, but you have to exclude
 the vendor directory to avoid warnings about the PHPUnit framework itself.
+
+#### Testing Against Multiple PHP Versions
+
+`run-tests-multi-php.sh` runs the test suite inside Docker containers for one
+or more PHP versions. Docker must be installed and running.
+
+```bash
+# Test all supported versions (8.1, 8.2, 8.3, 8.4)
+./run-tests-multi-php.sh
+
+# Test a single version
+./run-tests-multi-php.sh 8.1
+
+# Test several specific versions
+./run-tests-multi-php.sh 8.2 8.4
+
+# Force a rebuild of the Docker test images (e.g. after a PHP release)
+./run-tests-multi-php.sh --rebuild
+
+# Pass extra arguments through to PHPUnit
+./run-tests-multi-php.sh -- --display-deprecations
+./run-tests-multi-php.sh 8.3 -- --testdox
+```
+
+Docker images are built once per PHP version and cached locally as
+`odtphp-test:phpX.Y`, so subsequent runs are fast. Each container runs
+`composer update` to resolve packages that are compatible with the PHP version
+under test, which ensures the correct dependency versions are used across the
+full supported range (PHP 8.1 through 8.5+).
 
 
 #### Test Structure
@@ -459,11 +488,111 @@ would probably have been called `vo/odtphp`. I have always worked on odtphp
 during my personal time.
 
 ### Upgrade plan
-- From v3.0.3 upto v3.2.1:
-    There should be no issues in upgrading sboden/odtphp, only new functionality 
-    and some small bugfixes were done.
+
+#### From v3.x to v4.0.0
+If you only use sboden/odtphp and don't poke around in its internal structures,
+you should be fine simply replacing v3 with v4. The main reason for introducing
+v4 is that you have to consciously do the upgrade, and you have to test. 
+
+**Breaking changes — action required:**
+
+1. **`Segment::$manifestVars` is now `protected`.**
+   In v3 this property was `public`, so direct reads like `$segment->manifestVars`
+   will cause a fatal error. Replace with the new getter:
+   ```php
+   // v3
+   foreach ($segment->manifestVars as $val) { … }
+   // v4
+   foreach ($segment->getManifestVars() as $val) { … }
+   ```
+
+2. **`setCustomProperty()` is now deferred, like all other setters.**
+   In v3 it wrote the change directly to the ZIP file on every call.
+   In v4 the change is held in memory and flushed to disk when you call
+   `saveToDisk()` or `exportAsAttachedFile()` — consistent with `setVars()`,
+   `setImage()`, and all other setters. Code that relied on the immediate
+   side-effect (e.g. inspecting the tmpfile between calls) must now save first.
+
+3. **Image path handling changed for paths without a directory separator.**
+   `setImage()`, `setImageMm()`, and `setImagePixel()` now use `basename()` /
+   `pathinfo()` instead of `strrchr()` / `strtok()`. Paths like `"logo.png"` (no
+   `/`) now work correctly; paths with a slash produce identical results.
+
+**Non-breaking changes worth knowing:**
+
+- `setVars()` and `setVariable()` formally declare `string|null $value`.
+  Passing `null` with encoding enabled yields an empty string, unchanged from v3.
+- `setVars($key, null, false)` — passing `null` with `$encode=FALSE` now also
+  coerces to an empty string in both `Odf::setVars` and `Segment::setVars`
+  instead of throwing a `TypeError`. Previously only the encoding path handled
+  null correctly.
+- `setImagePixel()` width/height are declared `float|null` (were untyped).
+  Passing float pixel counts like `188.97` now works without a TypeError.
+- `getConfig()` return type corrected to `mixed` (was incorrectly `string`).
+  It still returns `false` for unknown keys — callers checking `=== false`
+  are unaffected.
+- Image MIME types in `META-INF/manifest.xml` are now lowercased (`image/jpeg`
+  instead of `image/JPEG`). This fixes LibreOffice rejecting images with
+  uppercase file extensions.
+- Manifest image entries are now inserted before `</manifest:manifest>` instead
+  of using a fragile newline-offset search near the end of the file.
+
+**Correctness fixes:**
+
+- `setCustomProperty()` and `customPropertyExists()` now use `DOMDocument` +
+  XPath to locate `<meta:user-defined>` elements. The previous regex required
+  `meta:name` to appear in a specific position among the element's attributes;
+  attribute ordering is no longer significant.
+- Calling `saveToDisk()` or `exportAsAttachedFile()` more than once on the same
+  `Odf` instance no longer produces duplicate image entries in
+  `META-INF/manifest.xml`. `saveInternal()` now works from a local copy of the
+  manifest XML so `$this->manifestXml` is never mutated.
+- `exportAsAttachedFile()` now sends an RFC 5987 `filename*=UTF-8''…` header
+  alongside the ASCII `filename=""` fallback. Filenames that contain accented
+  characters, spaces, or other non-ASCII content are transmitted correctly to
+  modern browsers; legacy clients still receive the sanitised ASCII name.
+- `setImage()`, `setImageMm()`, and `setImagePixel()` (in both `Odf` and
+  `Segment`) no longer suppress PHP warnings with `@` when calling
+  `getimagesize()`. Errors now surface through normal PHP error-handling
+  channels; the failing path is included in the `OdfException` message.
+
+**Performance improvements (transparent):**
+
+- `moveRowSegments()` rewired to a single `preg_replace_callback` pass —
+  was a nested `preg_match_all` + per-row `preg_match` loop.
+- `html_entity_decode()` on the full content XML is now cached and only
+  recomputed when the XML actually changes (`segmentExists()`, `setSegment()`).
+- Segment image files are batch-added inside `saveInternal()` instead of
+  opening and closing the ZIP archive on every `merge()` call.
+
+**Subclassers only:**
+
+- `Segment` no longer has a `$file` (ZIP handler) property; remove any
+  references to it in subclasses.
+- All `Segment` properties (`$xml`, `$xmlParsed`, `$name`, `$children`,
+  `$vars`, `$manifestVars`, `$images`) are now fully typed — subclasses that
+  redeclare them must use compatible types.
+- `Segment::$odf` is now declared `protected Odf $odf` instead of the untyped
+  `protected $odf`. Subclasses that redeclare the property must use `Odf` or a
+  compatible type.
+- `Segment::__construct()` now enforces `string $name, string $xml, Odf $odf`.
+  Any call that previously relied on implicit type coercion for these parameters
+  will now raise a `TypeError`.
+- `Odf::initializeProperties()` removed (was dead code duplicating property
+  defaults already set at declaration).
+
+**New tooling:**
+
+- `Dockerfile.test` and `run-tests-multi-php.sh` added for running the test
+  suite against PHP 8.1 – 8.4 via Docker without changing the host environment.
+
+#### From v3.0.3 to v3.2.1
+There should be no issues upgrading; only new functionality and small bugfixes
+were added.
 
 ### Version History
+- v4.0.0 - 18Feb2026: Code quality, correctness, and performance pass
+  (see upgrade plan above for the full change list)
 - v3.2.1 - 24Jul2025: Small edge case fix in Odf::recursiveHtmlspecialchars()
 - v3.2.0 - 24Mar2025: Introduction of customPropertyExists()
 - v3.1.0 - 21Mar2025: Introduction of functions setCustomProperty()/setImageMm()/setImagePixel()

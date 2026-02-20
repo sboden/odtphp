@@ -9,7 +9,7 @@ use Odtphp\Zip\PclZipProxy;
 use Odtphp\Zip\PhpZipProxy;
 use Odtphp\Zip\ZipInterface;
 use Odtphp\Segment;
-use Odtphp\AllowDynamicProperties;
+use Odtphp\Attributes\AllowDynamicProperties;
 
 /**
  * ODT (OpenDocument Text) templating class.
@@ -101,6 +101,19 @@ class Odf {
   protected array $segments = [];
 
   /**
+   * Cached html_entity_decode() result for contentXml.
+   *
+   * Lazily populated by getDecodedContentXml() and nulled whenever
+   * contentXml is modified so the cache stays coherent.
+   */
+  protected ?string $contentXmlDecoded = NULL;
+
+  /**
+   * Whether meta.xml has been modified and needs writing on save.
+   */
+  protected bool $metaDirty = FALSE;
+
+  /**
    * Initialize ODT document handling.
    *
    * @param string $filename
@@ -127,8 +140,7 @@ class Odf {
     $this->validateTemporaryDirectory();
     $this->validateZipProxy();
 
-    // Initialize properties and process file.
-    $this->initializeProperties();
+    // Process file.
     $this->processZipFile();
   }
 
@@ -204,24 +216,6 @@ class Odf {
   }
 
   /**
-   * Initialize object properties with default values.
-   *
-   * @return void
-   *   Initializes all internal object properties to their default values.
-   */
-  private function initializeProperties(): void {
-    $this->contentXml = '';
-    $this->manifestXml = '';
-    $this->stylesXml = '';
-    $this->metaXml = '';
-    $this->tmpfile = '';
-    $this->images = [];
-    $this->vars = [];
-    $this->manifestVars = [];
-    $this->segments = [];
-  }
-
-  /**
    * Process the ZIP file and extract necessary XML contents.
    *
    * @throws \Odtphp\Exceptions\OdfException
@@ -238,7 +232,7 @@ class Odf {
 
     // Create ZIP handler.
     $zipHandlerClass = $this->config['ZIP_PROXY'];
-    $this->file = new $zipHandlerClass($this->config['PATH_TO_TMP']);
+    $this->file = new $zipHandlerClass();
 
     // Open ZIP file.
     if ($this->file->open($this->filename) !== TRUE) {
@@ -307,7 +301,9 @@ class Odf {
     if ($this->tmpfile === FALSE) {
       throw new OdfException('Error creating temporary file');
     }
-    copy($this->filename, $this->tmpfile);
+    if (!copy($this->filename, $this->tmpfile)) {
+      throw new OdfException("Failed to create temporary copy of '{$this->filename}'");
+    }
   }
 
   /**
@@ -340,14 +336,14 @@ class Odf {
    * @return $this
    *   The current ODT object for method chaining.
    */
-  public function setVars($key, $value, $encode = TRUE, $charset = 'UTF-8'): self {
+  public function setVars(string $key, string|null $value, bool $encode = TRUE, string $charset = 'UTF-8'): self {
     $tag = $this->config['DELIMITER_LEFT'] . $key . $this->config['DELIMITER_RIGHT'];
     if (strpos($this->contentXml, $tag) === FALSE && strpos($this->stylesXml, $tag) === FALSE) {
       throw new OdfException("var $key not found in the document");
     }
 
     // Handle encoding.
-    $value = $encode ? $this->recursiveHtmlspecialchars($value) : $value;
+    $value = $encode ? $this->recursiveHtmlspecialchars($value) : ($value ?? '');
 
     // Convert to UTF-8 if not already.
     if ($charset !== 'UTF-8') {
@@ -374,7 +370,7 @@ class Odf {
    * @return $this
    *   The current ODT object for method chaining.
    */
-  public function setVariable($key, $value, $encode = TRUE): self {
+  public function setVariable(string $key, string|null $value, bool $encode = TRUE): self {
     return $this->setVars($key, $value, $encode);
   }
 
@@ -390,7 +386,7 @@ class Odf {
    * @return bool
    *   TRUE if the variable exists in the document, FALSE otherwise.
    */
-  public function variableExists($key): bool {
+  public function variableExists(string $key): bool {
     return strpos($this->contentXml, $this->config['DELIMITER_LEFT'] . $key . $this->config['DELIMITER_RIGHT']) !== FALSE;
   }
 
@@ -418,19 +414,19 @@ class Odf {
    * @return $this
    *   The current ODT object for method chaining.
    */
-  public function setImage($key, $value, $page = -1, $width = NULL, $height = NULL, $offsetX = NULL, $offsetY = NULL): self {
-    $filename = strtok(strrchr($value, '/'), '/.');
-    $file = substr(strrchr($value, '/'), 1);
+  public function setImage(string $key, string $value, int $page = -1, int|null $width = NULL, int|null $height = NULL, int|null $offsetX = NULL, int|null $offsetY = NULL): self {
+    $file = basename($value);
+    $filename = pathinfo($file, PATHINFO_FILENAME);
     $size = @getimagesize($value);
     if ($size === FALSE) {
-      throw new OdfException("Invalid image");
+      throw new OdfException("Invalid image: '$value'");
     }
     if (!$width && !$height) {
       [$width, $height] = $size;
       $width *= $this->getPixelToCm();
       $height *= $this->getPixelToCm();
     }
-    $anchor = $page == -1 ? 'text:anchor-type="as-char"' : "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}cm\" svg:y=\"{$offsetY}cm\"";
+    $anchor = $page === -1 ? 'text:anchor-type="as-char"' : "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}cm\" svg:y=\"{$offsetY}cm\"";
     $xml = <<<IMG
 <draw:frame draw:style-name="fr1" draw:name="$filename" {$anchor} svg:width="{$width}cm" svg:height="{$height}cm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
 IMG;
@@ -464,12 +460,12 @@ IMG;
    * @return Odf
    *   The Odf document so you can chain functions.
    */
-  public function setImageMm($key, $value, $page = -1, $width = NULL, $height = NULL, $offsetX = 0, $offsetY = 0): self {
-    $filename = strtok(strrchr($value, '/'), '/.');
-    $file = substr(strrchr($value, '/'), 1);
+  public function setImageMm(string $key, string $value, int $page = -1, float|null $width = NULL, float|null $height = NULL, float $offsetX = 0, float $offsetY = 0): self {
+    $file = basename($value);
+    $filename = pathinfo($file, PATHINFO_FILENAME);
     $size = @getimagesize($value);
     if ($size === FALSE) {
-      throw new OdfException("Invalid image");
+      throw new OdfException("Invalid image: '$value'");
     }
 
     if (!$width && !$height) {
@@ -485,7 +481,7 @@ IMG;
     $offsetX = number_format($offsetX, 2, '.', '');
     $offsetY = number_format($offsetY, 2, '.', '');
 
-    $anchor = $page == -1 ? 'text:anchor-type="as-char"' :
+    $anchor = $page === -1 ? 'text:anchor-type="as-char"' :
         "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}mm\" svg:y=\"{$offsetY}mm\"";
 
     $xml = <<<IMG
@@ -521,12 +517,12 @@ IMG;
    * @return Odf
    *   The Odf document so you can chain functions.
    */
-  public function setImagePixel($key, $value, $page = -1, $width = NULL, $height = NULL, $offsetX = 0, $offsetY = 0): self {
-    $filename = strtok(strrchr($value, '/'), '/.');
-    $file = substr(strrchr($value, '/'), 1);
+  public function setImagePixel(string $key, string $value, int $page = -1, float|null $width = NULL, float|null $height = NULL, int $offsetX = 0, int $offsetY = 0): self {
+    $file = basename($value);
+    $filename = pathinfo($file, PATHINFO_FILENAME);
     $size = @getimagesize($value);
     if ($size === FALSE) {
-      throw new OdfException("Invalid image");
+      throw new OdfException("Invalid image: '$value'");
     }
 
     if (!$width && !$height) {
@@ -546,7 +542,7 @@ IMG;
     $offsetXMm = number_format($offsetXMm, 2, '.', '');
     $offsetYMm = number_format($offsetYMm, 2, '.', '');
 
-    $anchor = $page == -1 ? 'text:anchor-type="as-char"' :
+    $anchor = $page === -1 ? 'text:anchor-type="as-char"' :
         "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetXMm}mm\" svg:y=\"{$offsetYMm}mm\"";
 
     $xml = <<<IMG
@@ -560,6 +556,23 @@ IMG;
   }
 
   /**
+   * Return html_entity_decode() of contentXml, using a cached value.
+   *
+   * The decoded copy is lazily built and stored in $contentXmlDecoded.
+   * Any method that mutates $contentXml must set $this->contentXmlDecoded = NULL
+   * so the next call rebuilds from the updated content.
+   *
+   * @return string
+   *   HTML-entity-decoded content XML.
+   */
+  private function getDecodedContentXml(): string {
+    if ($this->contentXmlDecoded === NULL) {
+      $this->contentXmlDecoded = html_entity_decode($this->contentXml);
+    }
+    return $this->contentXmlDecoded;
+  }
+
+  /**
    * Move segment tags for lines of tables.
    *
    * Called automatically within the constructor.
@@ -568,25 +581,24 @@ IMG;
    *   Modifies the internal XML content by moving segment tags.
    */
   private function moveRowSegments(): void {
-    // Search all possible rows in the document.
-    $reg1 = "#<table:table-row[^>]*>(.*)</table:table-row>#smU";
-    preg_match_all($reg1, $this->contentXml, $matches);
-    for ($i = 0, $size = count($matches[0]); $i < $size; $i++) {
-      // Check if the current row contains a segment row.*.
-      $reg2 = '#\[!--\sBEGIN\s(row.[\S]*)\s--\](.*)\[!--\sEND\s\\1\s--\]#smU';
-      if (preg_match($reg2, $matches[0][$i], $matches2)) {
-        $balise = str_replace('row.', '', $matches2[1]);
-        // Move segment tags around the row.
-        $replace = [
-              '[!-- BEGIN ' . $matches2[1] . ' --]'   => '',
-              '[!-- END ' . $matches2[1] . ' --]'     => '',
-              '<table:table-row'                          => '[!-- BEGIN ' . $balise . ' --]<table:table-row',
-              '</table:table-row>'                        => '</table:table-row>[!-- END ' . $balise . ' --]'
-          ];
-        $replacedXML = str_replace(array_keys($replace), array_values($replace), $matches[0][$i]);
-        $this->contentXml = str_replace($matches[0][$i], $replacedXML, $this->contentXml);
-      }
-    }
+    // Single-pass: match table rows that directly contain a row.* segment tag
+    // and move the BEGIN/END markers outside the row in one regex sweep.
+    // Groups: (1) row attributes  (2) content before BEGIN  (3) full segment
+    // name e.g. "row.myTable"  (4) content between BEGIN and END  (5) content
+    // after END marker (before </table:table-row>).
+    $pattern = '#<table:table-row([^>]*)>(.*)\[!--\sBEGIN\s(row.[\S]*)\s--\](.*)\[!--\sEND\s\3\s--\](.*)</table:table-row>#smU';
+    $this->contentXml = (string) preg_replace_callback(
+      $pattern,
+      static function (array $m): string {
+        $segName = str_replace('row.', '', $m[3]);
+        return '[!-- BEGIN ' . $segName . ' --]'
+          . '<table:table-row' . $m[1] . '>' . $m[2] . $m[4] . $m[5] . '</table:table-row>'
+          . '[!-- END ' . $segName . ' --]';
+      },
+      $this->contentXml
+    );
+    // Decoded cache is now stale.
+    $this->contentXmlDecoded = NULL;
   }
 
   /**
@@ -620,11 +632,16 @@ IMG;
     }
     $string = $segment->getName();
     $reg = '@\[!--\sBEGIN\s' . $string . '\s--\](.*)\[!--.+END\s' . $string . '\s--\]@smU';
-    $this->contentXml = preg_replace($reg, $segment->getXmlParsed(), $this->contentXml);
-    foreach ($segment->manifestVars as $val) {
+    $this->contentXml = (string) preg_replace($reg, $segment->getXmlParsed(), $this->contentXml);
+    // contentXml changed — decoded cache is stale.
+    $this->contentXmlDecoded = NULL;
+    foreach ($segment->getManifestVars() as $val) {
       // Copy all segment image names into current array.
       $this->manifestVars[] = $val;
     }
+    // Collect segment images so saveInternal() can batch-add them to the ZIP
+    // instead of opening/closing the archive on every merge() call.
+    $this->images += $segment->getImages();
     return $this;
   }
 
@@ -667,9 +684,9 @@ IMG;
    * @return bool
    *   TRUE when segment exists, FALSE otherwise.
    */
-  public function segmentExists($segment): bool {
+  public function segmentExists(string $segment): bool {
     $reg = "#\[!--\sBEGIN\s$segment\s--](.*?)\[!--\sEND\s$segment\s--]#smU";
-    return preg_match($reg, html_entity_decode($this->contentXml), $m) != 0;
+    return preg_match($reg, $this->getDecodedContentXml(), $m) != 0;
   }
 
   /**
@@ -684,12 +701,12 @@ IMG;
    * @return \Odtphp\Segment
    *   The requested segment object for use in a loop.
    */
-  public function setSegment($segment): Segment {
+  public function setSegment(string $segment): Segment {
     if (array_key_exists($segment, $this->segments)) {
       return $this->segments[$segment];
     }
     $reg = "#\[!--\sBEGIN\s$segment\s--\](.*?)\[!--\sEND\s$segment\s--\]#smU";
-    if (preg_match($reg, html_entity_decode($this->contentXml), $m) == 0) {
+    if (preg_match($reg, $this->getDecodedContentXml(), $m) == 0) {
       throw new OdfException("'$segment' segment not found in the document");
     }
     $this->segments[$segment] = new Segment($segment, $m[1], $this);
@@ -708,7 +725,7 @@ IMG;
    * @return void
    *   Saves the ODT file to the specified location.
    */
-  public function saveToDisk($file = NULL): void {
+  public function saveToDisk(string|null $file = NULL): void {
     $this->saveInternal();
     if ($file === NULL) {
       $file = $this->filename;
@@ -728,13 +745,17 @@ IMG;
    * @return void
    *   Sends the ODT file as an HTTP attachment.
    */
-  public function exportAsAttachedFile($name = ""): void {
+  public function exportAsAttachedFile(string $name = ""): void {
     $this->saveInternal();
     if (empty($name)) {
       $name = basename($this->filename);
     }
+    // ASCII fallback strips chars that break the quoted-string token; the
+    // RFC 5987 filename* parameter carries the full UTF-8 name for modern
+    // clients, so both old and new browsers get something sensible.
+    $safe = str_replace(['"', '\\', "\r", "\n"], '', $name);
     header('Content-type: application/vnd.oasis.opendocument.text');
-    header('Content-Disposition: attachment; filename="' . $name . '"');
+    header('Content-Disposition: attachment; filename="' . $safe . '"; filename*=UTF-8\'\'' . rawurlencode($name));
     readfile($this->tmpfile);
   }
 
@@ -753,31 +774,44 @@ IMG;
     if (!$this->file->addFromString('content.xml', $this->contentXml) || !$this->file->addFromString('styles.xml', $this->stylesXml)) {
       throw new OdfException('Error during file export addFromString');
     }
-    // Find second last newline in the manifest.xml file.
-    $lastpos = strrpos($this->manifestXml, "\n", -15);
+
+    // Build manifest entries for all images. Extension is lowercased so
+    // LibreOffice accepts the MIME type regardless of the original filename case.
     $manifdata = "";
-
-    // Enter all images description in $manifdata variable.
     foreach ($this->manifestVars as $val) {
-      $ext = substr(strrchr($val, '.'), 1);
-      $manifdata = $manifdata . '<manifest:file-entry manifest:media-type="image/' . $ext . '" manifest:full-path="Pictures/' . $val . '"/>' . "\n";
+      $ext = strtolower((string) substr(strrchr($val, '.'), 1));
+      $manifdata .= '<manifest:file-entry manifest:media-type="image/' . $ext . '" manifest:full-path="Pictures/' . $val . '"/>' . "\n";
     }
 
-    // Place content of $manifdata variable in manifest.xml file at appropriate place.
-    $replace = '<manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>';
-    if ((strlen($manifdata) > 0) && (strpos($this->manifestXml, $replace) !== FALSE)) {
-      $this->manifestXml = str_replace($replace,
-        $replace . "\n" . $manifdata, $this->manifestXml);
+    // Work on a local copy so $this->manifestXml stays pristine. This means
+    // repeated saveToDisk() / exportAsAttachedFile() calls on the same instance
+    // do not accumulate duplicate manifest entries.
+    $manifestXml = $this->manifestXml;
+    if ($manifdata !== "") {
+      $closeTag = '</manifest:manifest>';
+      $insertPos = strrpos($manifestXml, $closeTag);
+      if ($insertPos !== FALSE) {
+        $manifestXml = substr_replace($manifestXml, $manifdata, $insertPos, 0);
+      }
+      else {
+        // Older fallback: insert after the meta.xml entry line.
+        $anchor = '<manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>';
+        if (strpos($manifestXml, $anchor) !== FALSE) {
+          $manifestXml = str_replace($anchor, $anchor . "\n" . $manifdata, $manifestXml);
+        }
+      }
     }
-    else {
-      // This branch is a fail-safe but normally should not be used.
-      $this->manifestXml = substr_replace($this->manifestXml, "\n" . $manifdata, $lastpos + 1, 0);
-    }
-    if (!$this->file->addFromString('META-INF/manifest.xml', $this->manifestXml)) {
+
+    if (!$this->file->addFromString('META-INF/manifest.xml', $manifestXml)) {
       throw new OdfException('Error during manifest file export');
     }
     foreach ($this->images as $imageKey => $imageValue) {
       $this->file->addFile($imageKey, 'Pictures/' . $imageValue);
+    }
+    if ($this->metaDirty) {
+      if (!$this->file->addFromString('meta.xml', $this->metaXml)) {
+        throw new OdfException('Error during meta.xml export');
+      }
     }
     // Seems to bug on windows CLI sometimes.
     $this->file->close();
@@ -789,10 +823,10 @@ IMG;
    * @param string $configKey
    *   The name of the configuration variable to retrieve.
    *
-   * @return string
-   *   The requested configuration value.
+   * @return mixed
+   *   The requested configuration value, or FALSE if the key does not exist.
    */
-  public function getConfig($configKey): string {
+  public function getConfig($configKey): mixed {
     if (array_key_exists($configKey, $this->config)) {
       return $this->config[$configKey];
     }
@@ -859,55 +893,64 @@ IMG;
    * @param string $charset
    *   Character set encoding of the input value (defaults to UTF-8).
    */
-  public function setCustomProperty($key, $value, $encode = TRUE, $charset = 'UTF-8'): self {
+  public function setCustomProperty(mixed $key, mixed $value, bool $encode = TRUE, string $charset = 'UTF-8'): self {
     if (!is_string($key) || !is_string($value)) {
       throw new OdfException('Key and value must be strings');
     }
 
-    if ($encode) {
-      $value = htmlspecialchars($value, ENT_QUOTES | ENT_XML1, $charset);
-    }
-
-    // Convert to UTF-8 if not already.
+    // Convert to UTF-8 before any encoding.
     if ($charset !== 'UTF-8') {
       $value = mb_convert_encoding($value, 'UTF-8', $charset);
     }
 
-    try {
-      // Create the pattern to match the existing custom property.
-      $pattern = '/<meta:user-defined\s+([^>]*?)meta:name="' . preg_quote($key, '/') . '"([^>]*?)>.*?<\/meta:user-defined>/';
-
-      // Check if property exists and update it.
-      if (preg_match($pattern, $this->metaXml, $matches)) {
-        // Preserve the existing attributes.
-        $attributes = $matches[1] . 'meta:name="' . $key . '"' . $matches[2];
-
-        // Create the replacement custom property with preserved attributes.
-        $replacement = '<meta:user-defined ' . $attributes . '>' . $value . '</meta:user-defined>';
-
-        // Replace the property.
-        $this->metaXml = preg_replace($pattern, $replacement, $this->metaXml);
-
-        // Open the temporary file and update meta.xml.
-        if ($this->file->open($this->tmpfile) !== TRUE) {
-          throw new OdfException('Error opening file');
-        }
-
-        if (!$this->file->addFromString('meta.xml', $this->metaXml)) {
-          throw new OdfException('Error updating meta.xml file');
-        }
-
-        $this->file->close();
-      }
-      else {
-        throw new OdfException("Custom property '$key' not found in meta.xml");
-      }
-
-      return $this;
+    $dom = new \DOMDocument();
+    $prevErrors = libxml_use_internal_errors(TRUE);
+    $loaded = $dom->loadXML($this->metaXml);
+    libxml_use_internal_errors($prevErrors);
+    if (!$loaded) {
+      throw new OdfException('Failed to parse meta.xml as XML');
     }
-    catch (\ValueError $e) {
-      throw new OdfException('Error during metadata operation');
+
+    $xpath = new \DOMXPath($dom);
+    $xpath->registerNamespace('meta', 'urn:oasis:names:tc:opendocument:xmlns:meta:1.0');
+
+    // Iterate all meta:user-defined nodes to avoid XPath string-literal
+    // escaping issues and attribute-ordering assumptions.
+    $found = NULL;
+    $nodes = $xpath->query('//meta:user-defined');
+    if ($nodes !== FALSE) {
+      foreach ($nodes as $node) {
+        /** @var \DOMElement $node */
+        if ($node->getAttributeNS('urn:oasis:names:tc:opendocument:xmlns:meta:1.0', 'name') === $key) {
+          $found = $node;
+          break;
+        }
+      }
     }
+    if ($found === NULL) {
+      throw new OdfException("Custom property '$key' not found in meta.xml");
+    }
+
+    // Remove existing content before setting the new value.
+    while ($found->firstChild) {
+      $found->removeChild($found->firstChild);
+    }
+    // Determine the final string to embed in the XML.
+    // htmlspecialchars() with ENT_QUOTES encodes <, >, &, ", ' — DOM's
+    // createTextNode() only encodes <, >, & and misses quotes.
+    // For encode=FALSE the caller wants the value inserted verbatim.
+    $finalValue = $encode
+      ? htmlspecialchars($value, ENT_QUOTES | ENT_XML1, 'UTF-8')
+      : $value;
+
+    // Use a unique placeholder text node so we can inject $finalValue
+    // directly into the serialized XML without DOM re-encoding it.
+    $placeholder = '___META_PH_' . md5(uniqid('', TRUE)) . '___';
+    $found->appendChild($dom->createTextNode($placeholder));
+    $this->metaXml = str_replace($placeholder, $finalValue, (string) $dom->saveXML());
+    // Defer the actual ZIP write to saveInternal(), consistent with all other setters.
+    $this->metaDirty = TRUE;
+    return $this;
   }
 
   /**
@@ -936,16 +979,27 @@ IMG;
    * @param string $key The name of the custom property to check
    * @return bool TRUE if the property exists, FALSE otherwise
    */
-  public function customPropertyExists(string $key): bool
-  {
-      // HTML encode the key for XML comparison
-      $encodedKey = htmlspecialchars($key, ENT_QUOTES | ENT_XML1);
-      
-      // Pattern to match custom property with the given name
-      $pattern = '/<meta:user-defined\s+([^>]*?)meta:name="' . preg_quote($encodedKey, '/') . '"([^>]*?)>/';
-      
-      // Check if the pattern exists in metaXml
-      return (bool) preg_match($pattern, $this->metaXml);
+  public function customPropertyExists(string $key): bool {
+    $dom = new \DOMDocument();
+    $prevErrors = libxml_use_internal_errors(TRUE);
+    $loaded = $dom->loadXML($this->metaXml);
+    libxml_use_internal_errors($prevErrors);
+    if (!$loaded) {
+      return FALSE;
+    }
+    $xpath = new \DOMXPath($dom);
+    $xpath->registerNamespace('meta', 'urn:oasis:names:tc:opendocument:xmlns:meta:1.0');
+    $nodes = $xpath->query('//meta:user-defined');
+    if ($nodes === FALSE) {
+      return FALSE;
+    }
+    foreach ($nodes as $node) {
+      /** @var \DOMElement $node */
+      if ($node->getAttributeNS('urn:oasis:names:tc:opendocument:xmlns:meta:1.0', 'name') === $key) {
+        return TRUE;
+      }
+    }
+    return FALSE;
   }
 
 }

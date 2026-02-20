@@ -24,7 +24,6 @@ class NullValueRegressionTest extends OdtTestCase {
         // Test the current behavior (after the fix)
         $reflection = new ReflectionClass($odf);
         $method = $reflection->getMethod('recursiveHtmlspecialchars');
-        $method->setAccessible(true);
 
         // These calls should not throw any errors after the fix
         $result = $method->invoke($odf, null);
@@ -64,7 +63,6 @@ class NullValueRegressionTest extends OdtTestCase {
 
         $reflection = new ReflectionClass($odf);
         $method = $reflection->getMethod('recursiveHtmlspecialchars');
-        $method->setAccessible(true);
 
         // Test various edge cases that would have caused issues before the fix
         $edgeCases = [
@@ -95,7 +93,7 @@ class NullValueRegressionTest extends OdtTestCase {
 
         $reflection = new ReflectionClass($odf);
         $method = $reflection->getMethod('recursiveHtmlspecialchars');
-        $method->setAccessible(true);
+
 
         // Test with complex nested structure containing nulls
         $complexStructure = [
@@ -154,7 +152,7 @@ class NullValueRegressionTest extends OdtTestCase {
 
         $reflection = new ReflectionClass($odf);
         $method = $reflection->getMethod('recursiveHtmlspecialchars');
-        $method->setAccessible(true);
+
 
         // Test with different data types including null
         $mixedData = [
@@ -195,7 +193,7 @@ class NullValueRegressionTest extends OdtTestCase {
 
         $reflection = new ReflectionClass($odf);
         $method = $reflection->getMethod('recursiveHtmlspecialchars');
-        $method->setAccessible(true);
+
 
         // Test with HTML special characters mixed with null values
         $htmlWithNulls = [

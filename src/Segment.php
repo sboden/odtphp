@@ -1,7 +1,10 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Odtphp;
 
+use Odtphp\Odf;
 use Odtphp\SegmentIterator;
 use Odtphp\Exceptions\SegmentException;
 use Odtphp\Exceptions\OdfException;
@@ -20,66 +23,53 @@ use Odtphp\Exceptions\OdfException;
 class Segment implements \IteratorAggregate, \Countable {
   /**
    * XML content of the segment.
-   *
-   * @var string
    */
-  protected $xml;
+  protected string $xml;
 
   /**
    * Parsed XML content of the segment.
-   *
-   * @var string
    */
-  protected $xmlParsed = '';
+  protected string $xmlParsed = '';
 
   /**
    * Name of the segment.
-   *
-   * @var string
    */
-  protected $name;
+  protected string $name;
 
   /**
    * Child segments of this segment.
    *
-   * @var Segment[]
+   * @var array<string, Segment>
    */
-  protected $children = [];
+  protected array $children = [];
 
   /**
    * Variables to be replaced in the segment.
    *
-   * @var array
+   * @var array<string, string>
    */
-  protected $vars = [];
+  protected array $vars = [];
 
   /**
    * Manifest variables for the segment.
    *
-   * @var array
+   * @var array<int, string>
    */
-  public $manifestVars = [];
+  protected array $manifestVars = [];
 
   /**
    * Images used in the segment.
    *
-   * @var array
+   * @var array<string, string>
    */
-  protected $images = [];
+  protected array $images = [];
 
   /**
    * ODT file object.
    *
-   * @var object
+   * @var \Odtphp\Odf
    */
-  protected $odf;
-
-  /**
-   * Zip file handler.
-   *
-   * @var object
-   */
-  protected $file;
+  protected Odf $odf;
 
   /**
    * Constructor.
@@ -88,15 +78,13 @@ class Segment implements \IteratorAggregate, \Countable {
    *   Name of the segment to construct.
    * @param string $xml
    *   XML tree of the segment.
-   * @param object $odf
+   * @param \Odtphp\Odf $odf
    *   ODT file object.
    */
-  public function __construct($name, $xml, $odf) {
-    $this->name = (string) $name;
-    $this->xml = (string) $xml;
+  public function __construct(string $name, string $xml, Odf $odf) {
+    $this->name = $name;
+    $this->xml = $xml;
     $this->odf = $odf;
-    $zipHandler = $this->odf->getConfig('ZIP_PROXY');
-    $this->file = new $zipHandler();
     $this->analyseChildren($this->xml);
   }
 
@@ -154,26 +142,20 @@ class Segment implements \IteratorAggregate, \Countable {
     $this->xmlParsed .= str_replace(array_keys($this->vars), array_values($this->vars), $this->xml);
     if ($this->hasChildren()) {
       foreach ($this->children as $child) {
-        $this->xmlParsed = str_replace($child->xml, ($child->xmlParsed == "") ? $child->merge() : $child->xmlParsed, $this->xmlParsed);
+        $this->xmlParsed = str_replace($child->xml, ($child->xmlParsed === "") ? $child->merge() : $child->xmlParsed, $this->xmlParsed);
         $child->xmlParsed = '';
-        // Store all image names used in child segments in current segment array.
+        // Bubble child images and manifest entries up to this segment so the
+        // parent Odf can batch-add them all in saveInternal().
+        $this->images += $child->images;
+        $child->images = [];
         foreach ($child->manifestVars as $file) {
           $this->manifestVars[] = $file;
         }
-
         $child->manifestVars = [];
       }
     }
     $reg = "/\[!--\sBEGIN\s$this->name\s--\](.*)\[!--\sEND\s$this->name\s--\]/smU";
     $this->xmlParsed = preg_replace($reg, '$1', $this->xmlParsed);
-    $this->file->open($this->odf->getTmpfile());
-    foreach ($this->images as $imageKey => $imageValue) {
-      if ($this->file->getFromName('Pictures/' . $imageValue) === FALSE) {
-        $this->file->addFile($imageKey, 'Pictures/' . $imageValue);
-      }
-    }
-
-    $this->file->close();
     return $this->xmlParsed;
   }
 
@@ -222,7 +204,7 @@ class Segment implements \IteratorAggregate, \Countable {
     if (strpos($this->xml, $this->odf->getConfig('DELIMITER_LEFT') . $key . $this->odf->getConfig('DELIMITER_RIGHT')) === FALSE) {
       throw new SegmentException("var $key not found in {$this->getName()}");
     }
-    $value = $encode ? htmlspecialchars($value) : $value;
+    $value = $encode ? htmlspecialchars((string) ($value ?? '')) : ($value ?? '');
     $value = ($charset != 'UTF-8') ? mb_convert_encoding($value, 'UTF-8', $charset) : $value;
     $this->vars[$this->odf->getConfig('DELIMITER_LEFT') . $key . $this->odf->getConfig('DELIMITER_RIGHT')] = str_replace("\n", "<text:line-break/>", $value);
     return $this;
@@ -255,9 +237,9 @@ class Segment implements \IteratorAggregate, \Countable {
   public function setImage($key, $value, $page = -1, $width = NULL, $height = NULL, $offsetX = NULL, $offsetY = NULL): self {
     $filename = strtok(strrchr($value, '/'), '/.');
     $file = substr(strrchr($value, '/'), 1);
-    $size = @getimagesize($value);
+    $size = getimagesize($value);
     if ($size === FALSE) {
-      throw new OdfException("Invalid image");
+      throw new OdfException("Invalid image: '$value'");
     }
     if (!$width && !$height) {
       [$width, $height] = $size;
@@ -376,6 +358,33 @@ IMG;
    */
   public function getVars(): array {
     return $this->vars;
+  }
+
+  /**
+   * Retrieve the manifest entries for images in this segment.
+   *
+   * Used by Odf::mergeSegment() to copy entries into the document-level
+   * manifest list without direct access to the protected property.
+   *
+   * @return array<int, string>
+   *   List of archive filenames to register in the manifest.
+   */
+  public function getManifestVars(): array {
+    return $this->manifestVars;
+  }
+
+  /**
+   * Retrieve the images referenced in this segment.
+   *
+   * Keyed by source path; value is the archive filename. Used by Odf to
+   * batch-add all segment images in saveInternal() instead of opening the
+   * ZIP on every merge() call.
+   *
+   * @return array<string, string>
+   *   Map of source path => archive filename.
+   */
+  public function getImages(): array {
+    return $this->images;
   }
 
 }

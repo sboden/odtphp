@@ -1,0 +1,18 @@
+# Reusable test image for odtphp.
+# Built once per PHP version by run-tests-multi-php.sh; cached by Docker.
+#
+#   docker build --build-arg PHP_VERSION=8.3 -t odtphp-test:php8.3 -f Dockerfile.test .
+
+ARG PHP_VERSION=8.3
+FROM php:${PHP_VERSION}-cli
+
+# System deps + zip extension (required by the library)
+RUN apt-get update -qq \
+    && apt-get install -y -qq --no-install-recommends libzip-dev unzip git \
+    && docker-php-ext-install zip \
+    && rm -rf /var/lib/apt/lists/*
+
+# Composer 2 (copied from the official Composer image — faster than running the installer)
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+
+WORKDIR /app
