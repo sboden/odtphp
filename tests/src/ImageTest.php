@@ -121,4 +121,5 @@ class ImageTest extends OdtTestCase {
         $this->expectException(OdfException::class);
         $odf->setImage('test_image', __DIR__ . "/files/images/nonexistent.png");
     }
+
 }

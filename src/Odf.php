@@ -156,25 +156,6 @@ class Odf {
   }
 
   /**
-   * Merge and validate configuration options.
-   *
-   * @deprecated Use mergeConfig() instead. This method will be removed in a
-   *   future version.
-   *
-   * @param array<string, mixed> $config
-   *   User-provided configuration.
-   *
-   * @return array<string, mixed>
-   *   Validated configuration array with default values merged.
-   *
-   * @throws \Odtphp\Exceptions\OdfException
-   *   If configuration is invalid or cannot be processed.
-   */
-  private function mergeAndValidateConfig(array $config): array {
-    return $this->mergeConfig($config);
-  }
-
-  /**
    * Validate temporary directory configuration.
    *
    * @throws \Odtphp\Exceptions\OdfException
@@ -344,17 +325,17 @@ class Odf {
    */
   public function setVars(string $key, string|null $value, bool $encode = TRUE, string $charset = 'UTF-8'): self {
     $tag = $this->config['DELIMITER_LEFT'] . $key . $this->config['DELIMITER_RIGHT'];
-    if (strpos($this->contentXml, $tag) === FALSE && strpos($this->stylesXml, $tag) === FALSE) {
+    if (!str_contains($this->contentXml, $tag) && !str_contains($this->stylesXml, $tag)) {
       throw new OdfException("var $key not found in the document");
+    }
+
+    // Convert to UTF-8 first: htmlspecialchars() below expects UTF-8 input.
+    if ($charset !== 'UTF-8') {
+      $value = mb_convert_encoding($value ?? '', 'UTF-8', $charset);
     }
 
     // Handle encoding.
     $value = $encode ? $this->recursiveHtmlspecialchars($value) : ($value ?? '');
-
-    // Convert to UTF-8 if not already.
-    if ($charset !== 'UTF-8') {
-      $value = mb_convert_encoding($value, 'UTF-8', $charset);
-    }
 
     $this->vars[$tag] = str_replace("\n", "<text:line-break/>", $value);
     return $this;
@@ -425,14 +406,11 @@ class Odf {
     $file = basename($value);
     $filename = pathinfo($file, PATHINFO_FILENAME);
     $filenameSafe = htmlspecialchars($filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
-    $size = @getimagesize($value);
-    if ($size === FALSE) {
-      throw new OdfException("Invalid image: '$value'");
-    }
+    $size = $this->getImageSizeOrFail($value);
     if (!$width && !$height) {
       [$width, $height] = $size;
-      $width *= $this->getPixelToCm();
-      $height *= $this->getPixelToCm();
+      $width = $width * $this->getPixelToCm();
+      $height = $height * $this->getPixelToCm();
     }
     $anchor = $page === -1 ? 'text:anchor-type="as-char"' : "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}cm\" svg:y=\"{$offsetY}cm\"";
     $xml = <<<IMG
@@ -440,7 +418,9 @@ class Odf {
 IMG;
 
     $this->images[$value] = $file;
-    $this->manifestVars[] = $file;
+    if (!in_array($file, $this->manifestVars, TRUE)) {
+      $this->manifestVars[] = $file;
+    }
     $this->setVars($key, $xml, FALSE);
     return $this;
   }
@@ -472,10 +452,7 @@ IMG;
     $file = basename($value);
     $filename = pathinfo($file, PATHINFO_FILENAME);
     $filenameSafe = htmlspecialchars($filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
-    $size = @getimagesize($value);
-    if ($size === FALSE) {
-      throw new OdfException("Invalid image: '$value'");
-    }
+    $size = $this->getImageSizeOrFail($value);
 
     if (!$width && !$height) {
       // Convert pixels to mm (1 inch = 25.4 mm, 1 inch = 96 pixels)
@@ -485,8 +462,8 @@ IMG;
     }
 
     // Format to 2 decimal places.
-    $width = number_format($width, 2, '.', '');
-    $height = number_format($height, 2, '.', '');
+    $width = number_format((float) $width, 2, '.', '');
+    $height = number_format((float) $height, 2, '.', '');
     $offsetX = number_format($offsetX, 2, '.', '');
     $offsetY = number_format($offsetY, 2, '.', '');
 
@@ -498,7 +475,9 @@ IMG;
 IMG;
 
     $this->images[$value] = $file;
-    $this->manifestVars[] = $file;
+    if (!in_array($file, $this->manifestVars, TRUE)) {
+      $this->manifestVars[] = $file;
+    }
     $this->setVars($key, $xml, FALSE);
     return $this;
   }
@@ -530,10 +509,7 @@ IMG;
     $file = basename($value);
     $filename = pathinfo($file, PATHINFO_FILENAME);
     $filenameSafe = htmlspecialchars($filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
-    $size = @getimagesize($value);
-    if ($size === FALSE) {
-      throw new OdfException("Invalid image: '$value'");
-    }
+    $size = $this->getImageSizeOrFail($value);
 
     if (!$width && !$height) {
       [$width, $height] = $size;
@@ -541,8 +517,8 @@ IMG;
 
     // Convert pixels to mm (1 inch = 25.4 mm, 1 inch = 96 pixels)
     $mmPerPixel = 25.4 / 96;
-    $widthMm = $width * $mmPerPixel;
-    $heightMm = $height * $mmPerPixel;
+    $widthMm = (float) $width * $mmPerPixel;
+    $heightMm = (float) $height * $mmPerPixel;
     $offsetXMm = $offsetX * $mmPerPixel;
     $offsetYMm = $offsetY * $mmPerPixel;
 
@@ -560,7 +536,9 @@ IMG;
 IMG;
 
     $this->images[$value] = $file;
-    $this->manifestVars[] = $file;
+    if (!in_array($file, $this->manifestVars, TRUE)) {
+      $this->manifestVars[] = $file;
+    }
     $this->setVars($key, $xml, FALSE);
     return $this;
   }
@@ -587,6 +565,9 @@ IMG;
    *
    * Called automatically within the constructor.
    *
+   * @throws \Odtphp\Exceptions\OdfException
+   *   When the regular expression fails.
+   *
    * @return void
    *   Modifies the internal XML content by moving segment tags.
    */
@@ -597,7 +578,7 @@ IMG;
     // name e.g. "row.myTable"  (4) content between BEGIN and END  (5) content
     // after END marker (before </table:table-row>).
     $pattern = '#<table:table-row([^>]*)>(.*)\[!--\sBEGIN\s(row.[\S]*)\s--\](.*)\[!--\sEND\s\3\s--\](.*)</table:table-row>#smU';
-    $this->contentXml = (string) preg_replace_callback(
+    $result = preg_replace_callback(
       $pattern,
       static function (array $m): string {
         $segName = str_replace('row.', '', $m[3]);
@@ -607,6 +588,10 @@ IMG;
       },
       $this->contentXml
     );
+    if ($result === NULL) {
+      throw new OdfException('Could not move row segments: ' . preg_last_error_msg());
+    }
+    $this->contentXml = $result;
     // Decoded cache is now stale.
     $this->contentXmlDecoded = NULL;
   }
@@ -642,7 +627,11 @@ IMG;
     }
     $string = preg_quote($segment->getName(), '@');
     $reg = '@\[!--\sBEGIN\s' . $string . '\s--\](.*)\[!--.+END\s' . $string . '\s--\]@smU';
-    $this->contentXml = (string) preg_replace($reg, $segment->getXmlParsed(), $this->contentXml);
+    $result = preg_replace($reg, $segment->getXmlParsed(), $this->contentXml);
+    if ($result === NULL) {
+      throw new OdfException($segment->getName() . ' cannot be merged: ' . preg_last_error_msg());
+    }
+    $this->contentXml = $result;
     // contentXml changed — decoded cache is stale.
     $this->contentXmlDecoded = NULL;
     foreach ($segment->getManifestVars() as $val) {
@@ -783,17 +772,17 @@ IMG;
    *   Updates the internal ODT file state with current changes.
    */
   private function saveInternal(): void {
-    $this->file->open($this->tmpfile);
-    $this->parse();
-    if (!$this->file->addFromString('content.xml', $this->contentXml) || !$this->file->addFromString('styles.xml', $this->stylesXml)) {
-      throw new OdfException('Error during file export addFromString');
-    }
-
-    // Build manifest entries for all images. Extension is lowercased so
-    // LibreOffice accepts the MIME type regardless of the original filename case.
+    // Build manifest entries for all images before the archive is opened, so
+    // a validation error cannot leave the archive open. Extension is lowercased
+    // so LibreOffice accepts the MIME type regardless of the original filename
+    // case. array_unique() drops the duplicates that segments can add.
     $manifdata = "";
-    foreach ($this->manifestVars as $val) {
-      $ext = strtolower((string) substr(strrchr($val, '.'), 1));
+    foreach (array_unique($this->manifestVars) as $val) {
+      $dotPos = strrpos($val, '.');
+      $ext = $dotPos !== FALSE ? strtolower(substr($val, $dotPos + 1)) : '';
+      if ($ext === '') {
+        throw new OdfException("Cannot determine image MIME type for '$val': no file extension");
+      }
       $manifdata .= '<manifest:file-entry manifest:media-type="image/' . $ext . '" manifest:full-path="Pictures/' . $val . '"/>' . "\n";
     }
 
@@ -816,19 +805,33 @@ IMG;
       }
     }
 
-    if (!$this->file->addFromString('META-INF/manifest.xml', $manifestXml)) {
-      throw new OdfException('Error during manifest file export');
+    if ($this->file->open($this->tmpfile) !== TRUE) {
+      throw new OdfException("Could not open temporary file '{$this->tmpfile}' for writing");
     }
-    foreach ($this->images as $imageKey => $imageValue) {
-      $this->file->addFile($imageKey, 'Pictures/' . $imageValue);
-    }
-    if ($this->metaDirty) {
-      if (!$this->file->addFromString('meta.xml', $this->metaXml)) {
-        throw new OdfException('Error during meta.xml export');
+    try {
+      $this->parse();
+      if (!$this->file->addFromString('content.xml', $this->contentXml) || !$this->file->addFromString('styles.xml', $this->stylesXml)) {
+        throw new OdfException('Error during file export addFromString');
+      }
+      if (!$this->file->addFromString('META-INF/manifest.xml', $manifestXml)) {
+        throw new OdfException('Error during manifest file export');
+      }
+      foreach ($this->images as $imageKey => $imageValue) {
+        if (!$this->file->addFile($imageKey, 'Pictures/' . $imageValue)) {
+          throw new OdfException("Error during image export: '$imageKey'");
+        }
+      }
+      if ($this->metaDirty) {
+        if (!$this->file->addFromString('meta.xml', $this->metaXml)) {
+          throw new OdfException('Error during meta.xml export');
+        }
       }
     }
-    // Seems to bug on windows CLI sometimes.
-    $this->file->close();
+    finally {
+      // Always close, so PclZipProxy removes its temporary directory.
+      // Seems to bug on windows CLI sometimes.
+      $this->file->close();
+    }
   }
 
   /**
@@ -840,7 +843,7 @@ IMG;
    * @return mixed
    *   The requested configuration value, or FALSE if the key does not exist.
    */
-  public function getConfig($configKey): mixed {
+  public function getConfig(string $configKey): mixed {
     if (array_key_exists($configKey, $this->config)) {
       return $this->config[$configKey];
     }
@@ -878,6 +881,33 @@ IMG;
   }
 
   /**
+   * Check that a file is a readable image and return its size.
+   *
+   * @internal Used by the image setters of Odf and Segment.
+   *
+   * @param string $path
+   *   Path to the image.
+   *
+   * @throws \Odtphp\Exceptions\OdfException
+   *   When the file is missing, not readable or not a valid image.
+   *
+   * @return array<int|string, mixed>
+   *   The result of getimagesize().
+   */
+  public function getImageSizeOrFail(string $path): array {
+    if (!file_exists($path) || !is_readable($path)) {
+      throw new OdfException("Image not found or not readable: '$path'");
+    }
+    // The @ keeps the notice for an empty or damaged file away from host
+    // error handlers; the FALSE result is reported as an OdfException below.
+    $size = @getimagesize($path);
+    if ($size === FALSE) {
+      throw new OdfException("Invalid image: '$path'");
+    }
+    return $size;
+  }
+
+  /**
    * Recursive htmlspecialchars.
    *
    * @param mixed $value
@@ -891,7 +921,7 @@ IMG;
       return array_map([$this, 'recursiveHtmlspecialchars'], $value);
     }
     else {
-      return htmlspecialchars((string) ($value ?? ''));
+      return htmlspecialchars((string) ($value ?? ''), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401, 'UTF-8');
     }
   }
 

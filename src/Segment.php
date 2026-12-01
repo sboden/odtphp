@@ -7,7 +7,6 @@ namespace Odtphp;
 use Odtphp\Odf;
 use Odtphp\SegmentIterator;
 use Odtphp\Exceptions\SegmentException;
-use Odtphp\Exceptions\OdfException;
 
 /**
  * Class for handling templating segments with ODT files.
@@ -130,6 +129,9 @@ class Segment implements \IteratorAggregate, \Countable {
    *
    * All the children are also processed.
    *
+   * @throws \Odtphp\Exceptions\SegmentException
+   *   When the regular expression fails.
+   *
    * @return string
    *   The merged XML content with variables replaced.
    */
@@ -151,7 +153,11 @@ class Segment implements \IteratorAggregate, \Countable {
     }
     $safeName = preg_quote($this->name, '/');
     $reg = "/\[!--\sBEGIN\s$safeName\s--\](.*)\[!--\sEND\s$safeName\s--\]/smU";
-    $this->xmlParsed = preg_replace($reg, '$1', $this->xmlParsed);
+    $parsed = preg_replace($reg, '$1', $this->xmlParsed);
+    if ($parsed === NULL) {
+      throw new SegmentException("{$this->name} cannot be merged: " . preg_last_error_msg());
+    }
+    $this->xmlParsed = $parsed;
     return $this->xmlParsed;
   }
 
@@ -197,11 +203,12 @@ class Segment implements \IteratorAggregate, \Countable {
    *   The current segment instance.
    */
   public function setVars(string $key, string|null $value, bool $encode = TRUE, string $charset = 'UTF-8'): self {
-    if (strpos($this->xml, $this->odf->getConfig('DELIMITER_LEFT') . $key . $this->odf->getConfig('DELIMITER_RIGHT')) === FALSE) {
+    if (!str_contains($this->xml, $this->odf->getConfig('DELIMITER_LEFT') . $key . $this->odf->getConfig('DELIMITER_RIGHT'))) {
       throw new SegmentException("var $key not found in {$this->getName()}");
     }
-    $value = $encode ? htmlspecialchars((string) ($value ?? '')) : ($value ?? '');
-    $value = ($charset != 'UTF-8') ? mb_convert_encoding($value, 'UTF-8', $charset) : $value;
+    // Convert to UTF-8 first: htmlspecialchars() below expects UTF-8 input.
+    $value = ($charset != 'UTF-8') ? mb_convert_encoding($value ?? '', 'UTF-8', $charset) : $value;
+    $value = $encode ? htmlspecialchars((string) ($value ?? ''), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401, 'UTF-8') : ($value ?? '');
     $this->vars[$this->odf->getConfig('DELIMITER_LEFT') . $key . $this->odf->getConfig('DELIMITER_RIGHT')] = str_replace("\n", "<text:line-break/>", $value);
     return $this;
   }
@@ -213,42 +220,46 @@ class Segment implements \IteratorAggregate, \Countable {
    *   Name of the variable within the template.
    * @param string $value
    *   Path to the picture.
-   * @param int|null $page
-   *   Anchor to page number (or -1 if anchor-type is aschar).
-   * @param string|null $width
-   *   Width of picture (keep original if null).
-   * @param string|null $height
-   *   Height of picture (keep original if null).
-   * @param string|null $offsetX
-   *   Offset by horizontal (not used if $page = -1).
-   * @param string|null $offsetY
-   *   Offset by vertical (not used if $page = -1).
+   * @param int $page
+   *   Anchor to page number (or -1 if anchor-type is as-char).
+   * @param int|float|string|null $width
+   *   Width of picture in cm (keep original if null).
+   * @param int|float|string|null $height
+   *   Height of picture in cm (keep original if null).
+   * @param int|float|string|null $offsetX
+   *   Horizontal offset in cm (required when $page != -1).
+   * @param int|float|string|null $offsetY
+   *   Vertical offset in cm (required when $page != -1).
    *
    * @throws \Odtphp\Exceptions\OdfException
-   *   If the image is invalid.
+   *   If the image is invalid or offsets are missing for page anchoring.
    *
    * @return $this
    *   The current segment instance.
    */
-  public function setImage($key, $value, $page = -1, $width = NULL, $height = NULL, $offsetX = NULL, $offsetY = NULL): self {
-    $filename = strtok(strrchr($value, '/'), '/.');
-    $filenameSafe = htmlspecialchars((string) $filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
-    $file = substr(strrchr($value, '/'), 1);
-    $size = getimagesize($value);
-    if ($size === FALSE) {
-      throw new OdfException("Invalid image: '$value'");
-    }
+  public function setImage(string $key, string $value, int $page = -1, int|float|string|null $width = NULL, int|float|string|null $height = NULL, int|float|string|null $offsetX = NULL, int|float|string|null $offsetY = NULL): self {
+    // Numeric strings were the documented type before; cast them to numbers.
+    $width = $width === NULL ? NULL : (float) $width;
+    $height = $height === NULL ? NULL : (float) $height;
+    $offsetX = $offsetX === NULL ? NULL : (float) $offsetX;
+    $offsetY = $offsetY === NULL ? NULL : (float) $offsetY;
+    $file = basename($value);
+    $filename = pathinfo($file, PATHINFO_FILENAME);
+    $filenameSafe = htmlspecialchars($filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
+    $size = $this->odf->getImageSizeOrFail($value);
     if (!$width && !$height) {
       [$width, $height] = $size;
       $width *= $this->odf->getPixelToCm();
       $height *= $this->odf->getPixelToCm();
     }
-    $anchor = $page == -1 ? 'text:anchor-type="as-char"' : "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}cm\" svg:y=\"{$offsetY}cm\"";
+    $anchor = $page === -1 ? 'text:anchor-type="as-char"' : "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}cm\" svg:y=\"{$offsetY}cm\"";
     $xml = <<<IMG
 <draw:frame draw:style-name="fr1" draw:name="$filenameSafe" {$anchor} svg:width="{$width}cm" svg:height="{$height}cm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
 IMG;
     $this->images[$value] = $file;
-    $this->manifestVars[] = $file;
+    if (!in_array($file, $this->manifestVars, TRUE)) {
+      $this->manifestVars[] = $file;
+    }
     $this->setVars($key, $xml, FALSE);
     return $this;
   }
@@ -265,7 +276,7 @@ IMG;
    * @throws \Odtphp\Exceptions\SegmentException
    *   If the child segment does not exist.
    */
-  public function __get($prop): Segment {
+  public function __get(string $prop): Segment {
     if (array_key_exists($prop, $this->children)) {
       return $this->children[$prop];
     }
@@ -288,7 +299,7 @@ IMG;
    * @throws \Odtphp\Exceptions\SegmentException
    *   If the method or variable does not exist.
    */
-  public function __call($meth, $args): Segment {
+  public function __call(string $meth, array $args): Segment {
     try {
       array_unshift($args, $meth);
       return call_user_func_array([$this, 'setVars'], $args);

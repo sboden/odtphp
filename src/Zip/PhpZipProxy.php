@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Odtphp\Zip;
 
 use Odtphp\Zip\ZipInterface;
@@ -20,17 +22,13 @@ class PhpZipProxy implements ZipInterface {
 
   /**
    * ZipArchive instance for handling zip operations.
-   *
-   * @var \ZipArchive
    */
-  protected $zipArchive;
+  protected \ZipArchive $zipArchive;
 
   /**
    * Path to the current zip file.
-   *
-   * @var string
    */
-  protected $filename;
+  protected string $filename = '';
 
   /**
    * Class constructor.
@@ -54,9 +52,9 @@ class PhpZipProxy implements ZipInterface {
    * @return bool
    *   TRUE if opening has succeeded.
    */
-  public function open($filename) {
+  public function open($filename): bool {
     $this->filename = $filename;
-    return $this->zipArchive->open($filename, \ZIPARCHIVE::CREATE);
+    return $this->zipArchive->open($filename, \ZipArchive::CREATE) === TRUE;
   }
 
   /**
@@ -68,7 +66,7 @@ class PhpZipProxy implements ZipInterface {
    * @return string|bool
    *   The content of the file as a string, or FALSE if retrieval fails.
    */
-  public function getFromName($name) {
+  public function getFromName($name): string|bool {
     return $this->zipArchive->getFromName($name);
   }
 
@@ -83,7 +81,7 @@ class PhpZipProxy implements ZipInterface {
    * @return bool
    *   TRUE if the file has been successfully added.
    */
-  public function addFromString($localname, $contents) {
+  public function addFromString($localname, $contents): bool {
     if (file_exists($this->filename) && !is_writable($this->filename)) {
       return FALSE;
     }
@@ -101,12 +99,12 @@ class PhpZipProxy implements ZipInterface {
    * @return bool
    *   TRUE if the file has been successfully added.
    */
-  public function addFile($filename, $localname = NULL) {
+  public function addFile($filename, $localname = NULL): bool {
     if ((file_exists($this->filename) && !is_writable($this->filename))
       || !file_exists($filename)) {
       return FALSE;
     }
-    return $this->zipArchive->addFile($filename, $localname);
+    return $this->zipArchive->addFile($filename, $localname ?? '');
   }
 
   /**
@@ -115,7 +113,7 @@ class PhpZipProxy implements ZipInterface {
    * @return bool
    *   TRUE if the archive was closed successfully.
    */
-  public function close() {
+  public function close(): bool {
     return $this->zipArchive->close();
   }
 

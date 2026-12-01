@@ -15,7 +15,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEFAULT_VERSIONS=("8.1" "8.2" "8.3" "8.4")
+DEFAULT_VERSIONS=("8.1" "8.2" "8.3" "8.4" "8.5" "8.6")
 
 REBUILD=false
 VERSIONS=()

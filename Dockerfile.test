@@ -10,6 +10,7 @@ FROM php:${PHP_VERSION}-cli
 RUN apt-get update -qq \
     && apt-get install -y -qq --no-install-recommends libzip-dev unzip git \
     && docker-php-ext-install zip \
+    && (php -m | grep -qi '^mbstring$' || { apt-get install -y -qq --no-install-recommends libonig-dev && docker-php-ext-install mbstring; }) \
     && rm -rf /var/lib/apt/lists/*
 
 # Composer 2 (copied from the official Composer image — faster than running the installer)

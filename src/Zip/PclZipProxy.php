@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Odtphp\Zip;
 
 use Odtphp\Zip\ZipInterface;
@@ -20,31 +22,25 @@ class PclZipProxy implements ZipInterface {
 
   /**
    * Temporary directory path for processing zip files.
-   *
-   * @var string
    */
-  protected $tmpDir;
+  protected string $tmpDir;
 
   /**
    * Flag indicating if the zip file is opened.
-   *
-   * @var bool
    */
-  protected $opened = FALSE;
+  protected bool $opened = FALSE;
 
   /**
    * Path to the current zip file.
-   *
-   * @var string
    */
-  protected $filename;
+  protected string $filename = '';
 
   /**
    * PclZip instance for handling zip operations.
    *
-   * @var \PclZip
+   * @var \PclZip|null
    */
-  protected $pclzip;
+  protected ?\PclZip $pclzip = NULL;
 
   /**
    * Class constructor.
@@ -84,7 +80,7 @@ class PclZipProxy implements ZipInterface {
    * @return bool
    *   TRUE if opening has succeeded.
    */
-  public function open($filename) {
+  public function open($filename): bool {
     if (TRUE === $this->opened) {
       $this->close();
     }
@@ -118,7 +114,7 @@ class PclZipProxy implements ZipInterface {
    * @return string|bool
    *   The content of the file as a string, or FALSE if retrieval fails.
    */
-  public function getFromName($name) {
+  public function getFromName($name): string|bool {
     if (FALSE === $this->opened) {
       return FALSE;
     }
@@ -141,7 +137,7 @@ class PclZipProxy implements ZipInterface {
    * @return bool
    *   TRUE if the file has been successfully added.
    */
-  public function addFromString($localname, $contents) {
+  public function addFromString($localname, $contents): bool {
     if (FALSE === $this->opened) {
       return FALSE;
     }
@@ -173,12 +169,14 @@ class PclZipProxy implements ZipInterface {
    * @return bool
    *   TRUE if the file has been successfully added.
    */
-  public function addFile($filename, $localname = NULL) {
+  public function addFile($filename, $localname = NULL): bool {
     if (FALSE === $this->opened) {
       return FALSE;
     }
-    if ((file_exists($this->filename) && !is_writable($this->filename))
-      || !file_exists($filename)) {
+    if (!file_exists($filename)) {
+      return FALSE;
+    }
+    if (file_exists($this->filename) && !is_writable($this->filename)) {
       return FALSE;
     }
     if (isset($localname)) {
@@ -191,14 +189,13 @@ class PclZipProxy implements ZipInterface {
       $tmpfilename = $this->tmpDir . '/' . $localname;
       $localpath = '';
     }
-    if (file_exists($filename)) {
-      copy($filename, $tmpfilename);
-      $this->pclzip->delete(PCLZIP_OPT_BY_NAME, $localname);
-      $this->pclzip->add($tmpfilename, PCLZIP_OPT_REMOVE_PATH, $this->tmpDir, PCLZIP_OPT_ADD_PATH, $localpath);
-      unlink($tmpfilename);
-      return TRUE;
+    if (!copy($filename, $tmpfilename)) {
+      return FALSE;
     }
-    return FALSE;
+    $this->pclzip->delete(PCLZIP_OPT_BY_NAME, $localname);
+    $add = $this->pclzip->add($tmpfilename, PCLZIP_OPT_REMOVE_PATH, $this->tmpDir, PCLZIP_OPT_ADD_PATH, $localpath);
+    unlink($tmpfilename);
+    return !empty($add);
   }
 
   /**
@@ -207,11 +204,12 @@ class PclZipProxy implements ZipInterface {
    * @return bool
    *   TRUE if the archive was closed successfully.
    */
-  public function close() {
+  public function close(): bool {
     if (FALSE === $this->opened) {
       return FALSE;
     }
-    $this->pclzip = $this->filename = NULL;
+    $this->pclzip = NULL;
+    $this->filename = '';
     $this->opened = FALSE;
     if (file_exists($this->tmpDir)) {
       $this->removeDir($this->tmpDir);
@@ -228,7 +226,7 @@ class PclZipProxy implements ZipInterface {
    * @return bool
    *   TRUE if the directory was successfully removed.
    */
-  private function removeDir($dir): bool {
+  private function removeDir(string $dir): bool {
     if ($handle = opendir($dir)) {
       while (FALSE !== ($file = readdir($handle))) {
         if ($file != '.' && $file != '..') {

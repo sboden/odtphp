@@ -26,7 +26,7 @@
     },
     "autoload-dev": {
         "psr-4": {
-            "Odtphp\\Test\\": "tests"
+            "Odtphp\\Tests\\": "tests/src"
         },
         "files": ["lib/pclzip.lib.php"]
     },
