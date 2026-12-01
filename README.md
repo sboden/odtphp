@@ -338,22 +338,22 @@ filled-in template, and send the resulting PDF to the recipient.
 
 The template is an ODT file, the data is stored in a database. We use odtphp to fill 
 in the template. The filled-in ODT file is then transformed into a PDF file using 
-(originally) jodconverter, and in newer projects using gotenberg.dev (which is 
-essentially jodconverter using golang). The PDF converters run in a different 
+(originally) jodconverter, and in newer projects gotenberg.dev (which is 
+essentially "jodconverter in golang"). The PDF converters run in a different 
 container than the main applications.
 
 The reason for using gotenberg over jodconverter is that gotenberg is better
-supported. And jodconverter was initially not able to handle large volumes since
-the most commonly used Docker container did not clean up after itself, so I had to 
-build this in myself.
+supported. Main problem with gotenberg is the quantity of PDFs. In a customised 
+jodconverter we run multiple threads at the same time in one docker container to 
+generate about 50,000 PDFs daily (10K per hour); with gotenberg you would have 
+to run multiple docker containers to generate those the same amount of PDFs 
+in the same timespan.
 
 Why not generate PDFs directly from PHP? We tried, but it's difficult to 
 have nice-looking PDFs using the existing PHP libraries. One PHP library has 
 problems with images, another PHP PDF library faces issues with margins and 
 headers/footers, ... We tried a lot of different setups and finally settled 
-for odtphp/gotenberg to have the PDF output "pixel perfect". Another 
-limitation was that we needed about 50,000 PDFs per day for which we run 
-parallel queues to the PDF converters. 
+for odtphp/gotenberg to have the PDF output "pixel perfect".
 
 
 ### Technical informations
@@ -501,6 +501,23 @@ If you only use sboden/odtphp and don't poke around in its internal structures,
 you should be fine simply replacing v3 with v4. The main reason for introducing
 v4 is that you have to consciously do the upgrade, and you have to test. 
 
+**Quick upgrade checklist:**
+
+1. Update the constraint in your `composer.json` to `"sboden/odtphp": "^4.0"`
+   and run `composer update sboden/odtphp`.
+2. Replace every direct read of `$segment->manifestVars` with
+   `$segment->getManifestVars()`.
+3. Replace calls to `setCustomProperty()` with `updateCustomProperty()`
+   (the old name still works, but it is deprecated).
+4. If your code reads the temporary ODT file between calls, call
+   `saveToDisk()` first: `updateCustomProperty()` no longer writes to the
+   file directly.
+5. If you extend `Odf` or `Segment`, read "Subclassers only" below.
+6. Generate your documents with your own templates and compare the output with
+   the v3 output.
+
+The full list of changes follows.
+
 **Breaking changes — action required:**
 
 1. **`Segment::$manifestVars` is now `protected`.**
@@ -611,7 +628,7 @@ v4 is that you have to consciously do the upgrade, and you have to test.
 **New tooling:**
 
 - `Dockerfile.test` and `run-tests-multi-php.sh` added for running the test
-  suite against PHP 8.1 – 8.4 via Docker without changing the host environment.
+  suite against PHP 8.1 – 8.6 via Docker without changing the host environment.
 
 **Deprecations (soft — still callable, removed in a future version):**
 
@@ -636,14 +653,14 @@ v4 is that you have to consciously do the upgrade, and you have to test.
   `mergeConfig()` and carries a `@deprecated` tag; remove any reflection-based
   calls that target it.
 
-#### From v3.0.3 to v3.2.1
+#### From v3.0.3 to v3.2.0
 There should be no issues upgrading; only new functionality and small bugfixes
 were added.
 
 ### Version History
-- v4.0.0 - 18Feb2026: Code quality, correctness, and performance pass
+- v4.0.0 - 01Dec2026: Code quality, correctness, and performance pass,
+  including a null-safe Odf::recursiveHtmlspecialchars()
   (see upgrade plan above for the full change list)
-- v3.2.1 - 24Jul2025: Small edge case fix in Odf::recursiveHtmlspecialchars()
 - v3.2.0 - 24Mar2025: Introduction of customPropertyExists()
 - v3.1.0 - 21Mar2025: Introduction of functions setCustomProperty()/setImageMm()/setImagePixel()
 - v3.0.3 - 29Dec2024: Odtphp version for PHP 8.x 
