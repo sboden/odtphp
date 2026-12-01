@@ -99,12 +99,18 @@ class Odf {
   protected array $segments = [];
 
   /**
-   * Cached html_entity_decode() result for contentXml.
+   * Name in Pictures/ of each registered image, keyed by its real path.
    *
-   * Lazily populated by getDecodedContentXml() and nulled whenever
-   * contentXml is modified so the cache stays coherent.
+   * @var array<string, string>
    */
-  protected ?string $contentXmlDecoded = NULL;
+  protected array $imageNames = [];
+
+  /**
+   * MIME type of each registered image, keyed by its name in Pictures/.
+   *
+   * @var array<string, string>
+   */
+  protected array $imageTypes = [];
 
   /**
    * Whether meta.xml has been modified and needs writing on save.
@@ -250,28 +256,29 @@ class Odf {
    */
   private function extractXmlContents(): void {
     // Extract content.xml.
-    $this->contentXml = $this->file->getFromName('content.xml');
-    if ($this->contentXml === FALSE) {
+    $contentXml = $this->file->getFromName('content.xml');
+    if ($contentXml === FALSE) {
       throw new OdfException("Error during content.xml extraction");
     }
+    $this->contentXml = TemplateCleaner::clean($contentXml, $this->config['DELIMITER_LEFT'], $this->config['DELIMITER_RIGHT']);
 
     // Extract manifest.xml.
-    $this->manifestXml = $this->file->getFromName('META-INF/manifest.xml');
-    if ($this->manifestXml === FALSE) {
+    $manifestXml = $this->file->getFromName('META-INF/manifest.xml');
+    if ($manifestXml === FALSE) {
       throw new OdfException("Error during manifest.xml extraction");
     }
+    $this->manifestXml = $manifestXml;
 
     // Extract styles.xml.
-    $this->stylesXml = $this->file->getFromName('styles.xml');
-    if ($this->stylesXml === FALSE) {
+    $stylesXml = $this->file->getFromName('styles.xml');
+    if ($stylesXml === FALSE) {
       throw new OdfException("Error during styles.xml extraction");
     }
+    $this->stylesXml = TemplateCleaner::clean($stylesXml, $this->config['DELIMITER_LEFT'], $this->config['DELIMITER_RIGHT']);
 
-    // Extract meta.xml.
-    $this->metaXml = $this->file->getFromName('meta.xml');
-    if ($this->metaXml === FALSE) {
-      throw new OdfException("Error during meta.xml extraction");
-    }
+    // Extract meta.xml. It is optional in the ODF specification.
+    $metaXml = $this->file->getFromName('meta.xml');
+    $this->metaXml = $metaXml === FALSE ? '' : $metaXml;
   }
 
   /**
@@ -324,10 +331,8 @@ class Odf {
    *   The current ODT object for method chaining.
    */
   public function setVars(string $key, string|null $value, bool $encode = TRUE, string $charset = 'UTF-8'): self {
+    $this->assertVariableExists($key);
     $tag = $this->config['DELIMITER_LEFT'] . $key . $this->config['DELIMITER_RIGHT'];
-    if (!str_contains($this->contentXml, $tag) && !str_contains($this->stylesXml, $tag)) {
-      throw new OdfException("var $key not found in the document");
-    }
 
     // Convert to UTF-8 first: htmlspecialchars() below expects UTF-8 input.
     if ($charset !== 'UTF-8') {
@@ -379,6 +384,21 @@ class Odf {
   }
 
   /**
+   * Throw an exception when a variable is not in the document.
+   *
+   * @param string $key
+   *   Name of the variable.
+   *
+   * @throws \Odtphp\Exceptions\OdfException
+   *   When the variable is not found.
+   */
+  private function assertVariableExists(string $key): void {
+    if (!$this->variableExists($key)) {
+      throw new OdfException("var $key not found in the document");
+    }
+  }
+
+  /**
    * Assign a template variable as a picture.
    *
    * @param string $key
@@ -387,14 +407,16 @@ class Odf {
    *   Absolute or relative path to the picture file.
    * @param int $page
    *   Page number to anchor the image to (-1 for as-char anchoring).
-   * @param int|null $width
-   *   Width of the picture in cm (null to keep original).
-   * @param int|null $height
-   *   Height of the picture in cm (null to keep original).
-   * @param int|null $offsetX
-   *   Horizontal offset in cm (ignored if $page is -1).
-   * @param int|null $offsetY
-   *   Vertical offset in cm (ignored if $page is -1).
+   * @param int|float|null $width
+   *   Width of the picture in cm. When only the height is given, the width
+   *   keeps the aspect ratio. When both are empty, the original size is used.
+   * @param int|float|null $height
+   *   Height of the picture in cm. When only the width is given, the height
+   *   keeps the aspect ratio. When both are empty, the original size is used.
+   * @param int|float|null $offsetX
+   *   Horizontal offset in cm (ignored if $page is -1, 0 if null).
+   * @param int|float|null $offsetY
+   *   Vertical offset in cm (ignored if $page is -1, 0 if null).
    *
    * @throws \Odtphp\Exceptions\OdfException
    *   When the image cannot be added or processed.
@@ -402,17 +424,25 @@ class Odf {
    * @return $this
    *   The current ODT object for method chaining.
    */
-  public function setImage(string $key, string $value, int $page = -1, int|null $width = NULL, int|null $height = NULL, int|null $offsetX = NULL, int|null $offsetY = NULL): self {
-    $file = basename($value);
+  public function setImage(string $key, string $value, int $page = -1, int|float|null $width = NULL, int|float|null $height = NULL, int|float|null $offsetX = NULL, int|float|null $offsetY = NULL): self {
+    $this->assertVariableExists($key);
+    [$file, $size] = $this->registerImage($value);
     $filename = pathinfo($file, PATHINFO_FILENAME);
     $filenameSafe = htmlspecialchars($filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
     $fileSafe = htmlspecialchars($file, ENT_QUOTES | ENT_XML1, 'UTF-8');
-    $size = $this->getImageSizeOrFail($value);
     if (!$width && !$height) {
       [$width, $height] = $size;
       $width = $width * $this->getPixelToCm();
       $height = $height * $this->getPixelToCm();
     }
+    elseif (!$height) {
+      $height = $width * $size[1] / $size[0];
+    }
+    elseif (!$width) {
+      $width = $height * $size[0] / $size[1];
+    }
+    $offsetX ??= 0;
+    $offsetY ??= 0;
     $anchor = $page === -1 ? 'text:anchor-type="as-char"' : "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}cm\" svg:y=\"{$offsetY}cm\"";
     $xml = <<<IMG
 <draw:frame draw:style-name="fr1" draw:name="$filenameSafe" {$anchor} svg:width="{$width}cm" svg:height="{$height}cm" draw:z-index="3"><draw:image xlink:href="Pictures/$fileSafe" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
@@ -436,9 +466,11 @@ IMG;
    * @param int $page
    *   Page number to anchor the image to (-1 for as-char anchoring)
    * @param float|null $width
-   *   Width of the picture in millimeters (null to keep original)
+   *   Width of the picture in millimeters (null to keep the aspect ratio, or
+   *   the original size when the height is also null)
    * @param float|null $height
-   *   Height of the picture in millimeters (null to keep original)
+   *   Height of the picture in millimeters (null to keep the aspect ratio, or
+   *   the original size when the width is also null)
    * @param float $offsetX
    *   Horizontal offset in millimeters (ignored if $page is -1)
    * @param float $offsetY
@@ -450,17 +482,23 @@ IMG;
    *   The Odf document so you can chain functions.
    */
   public function setImageMm(string $key, string $value, int $page = -1, float|null $width = NULL, float|null $height = NULL, float $offsetX = 0, float $offsetY = 0): self {
-    $file = basename($value);
+    $this->assertVariableExists($key);
+    [$file, $size] = $this->registerImage($value);
     $filename = pathinfo($file, PATHINFO_FILENAME);
     $filenameSafe = htmlspecialchars($filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
     $fileSafe = htmlspecialchars($file, ENT_QUOTES | ENT_XML1, 'UTF-8');
-    $size = $this->getImageSizeOrFail($value);
 
     if (!$width && !$height) {
       // Convert pixels to mm (1 inch = 25.4 mm, 1 inch = 96 pixels)
       $mmPerPixel = 25.4 / 96;
       $width = $size[0] * $mmPerPixel;
       $height = $size[1] * $mmPerPixel;
+    }
+    elseif (!$height) {
+      $height = $width * $size[1] / $size[0];
+    }
+    elseif (!$width) {
+      $width = $height * $size[0] / $size[1];
     }
 
     // Format to 2 decimal places.
@@ -494,9 +532,11 @@ IMG;
    * @param int $page
    *   Page number to anchor the image to (-1 for as-char anchoring)
    * @param int|null $width
-   *   Width of the picture in pixels (null to keep original)
+   *   Width of the picture in pixels (null to keep the aspect ratio, or the
+   *   original size when the height is also null)
    * @param int|null $height
-   *   Height of the picture in pixels (null to keep original)
+   *   Height of the picture in pixels (null to keep the aspect ratio, or the
+   *   original size when the width is also null)
    * @param int $offsetX
    *   Horizontal offset in pixels (ignored if $page is -1)
    * @param int $offsetY
@@ -508,14 +548,20 @@ IMG;
    *   The Odf document so you can chain functions.
    */
   public function setImagePixel(string $key, string $value, int $page = -1, float|null $width = NULL, float|null $height = NULL, int $offsetX = 0, int $offsetY = 0): self {
-    $file = basename($value);
+    $this->assertVariableExists($key);
+    [$file, $size] = $this->registerImage($value);
     $filename = pathinfo($file, PATHINFO_FILENAME);
     $filenameSafe = htmlspecialchars($filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
     $fileSafe = htmlspecialchars($file, ENT_QUOTES | ENT_XML1, 'UTF-8');
-    $size = $this->getImageSizeOrFail($value);
 
     if (!$width && !$height) {
       [$width, $height] = $size;
+    }
+    elseif (!$height) {
+      $height = $width * $size[1] / $size[0];
+    }
+    elseif (!$width) {
+      $width = $height * $size[0] / $size[1];
     }
 
     // Convert pixels to mm (1 inch = 25.4 mm, 1 inch = 96 pixels)
@@ -544,23 +590,6 @@ IMG;
     }
     $this->setVars($key, $xml, FALSE);
     return $this;
-  }
-
-  /**
-   * Return html_entity_decode() of contentXml, using a cached value.
-   *
-   * The decoded copy is lazily built and stored in $contentXmlDecoded.
-   * Any method that mutates $contentXml must set $this->contentXmlDecoded = NULL
-   * so the next call rebuilds from the updated content.
-   *
-   * @return string
-   *   HTML-entity-decoded content XML.
-   */
-  private function getDecodedContentXml(): string {
-    if ($this->contentXmlDecoded === NULL) {
-      $this->contentXmlDecoded = html_entity_decode($this->contentXml);
-    }
-    return $this->contentXmlDecoded;
   }
 
   /**
@@ -595,8 +624,6 @@ IMG;
       throw new OdfException('Could not move row segments: ' . preg_last_error_msg());
     }
     $this->contentXml = $result;
-    // Decoded cache is now stale.
-    $this->contentXmlDecoded = NULL;
   }
 
   /**
@@ -637,8 +664,6 @@ IMG;
       throw new OdfException($segment->getName() . ' cannot be merged: ' . preg_last_error_msg());
     }
     $this->contentXml = $result;
-    // contentXml changed — decoded cache is stale.
-    $this->contentXmlDecoded = NULL;
     foreach ($segment->getManifestVars() as $val) {
       // Copy all segment image names into current array.
       $this->manifestVars[] = $val;
@@ -691,7 +716,8 @@ IMG;
   public function segmentExists(string $segment): bool {
     $safe = preg_quote($segment, '#');
     $reg = "#\[!--\sBEGIN\s$safe\s--](.*?)\[!--\sEND\s$safe\s--]#smU";
-    return preg_match($reg, $this->getDecodedContentXml(), $m) != 0;
+    // The XML is not decoded: "&amp;" or "&lt;" in the segment must stay escaped.
+    return preg_match($reg, $this->contentXml, $m) != 0;
   }
 
   /**
@@ -712,7 +738,8 @@ IMG;
     }
     $safe = preg_quote($segment, '#');
     $reg = "#\[!--\sBEGIN\s$safe\s--\](.*?)\[!--\sEND\s$safe\s--\]#smU";
-    if (preg_match($reg, $this->getDecodedContentXml(), $m) == 0) {
+    // The XML is not decoded: "&amp;" or "&lt;" in the segment must stay escaped.
+    if (preg_match($reg, $this->contentXml, $m) == 0) {
       throw new OdfException("'$segment' segment not found in the document");
     }
     $this->segments[$segment] = new Segment($segment, $m[1], $this);
@@ -778,36 +805,32 @@ IMG;
    */
   private function saveInternal(): void {
     // Build manifest entries for all images before the archive is opened, so
-    // a validation error cannot leave the archive open. Extension is lowercased
-    // so LibreOffice accepts the MIME type regardless of the original filename
-    // case. array_unique() drops the duplicates that segments can add.
-    $manifdata = "";
-    foreach (array_unique($this->manifestVars) as $val) {
-      $dotPos = strrpos($val, '.');
-      $ext = $dotPos !== FALSE ? strtolower(substr($val, $dotPos + 1)) : '';
-      if ($ext === '') {
-        throw new OdfException("Cannot determine image MIME type for '$val': no file extension");
-      }
-      $manifdata .= '<manifest:file-entry manifest:media-type="image/' . htmlspecialchars($ext, ENT_QUOTES | ENT_XML1, 'UTF-8') . '" manifest:full-path="Pictures/' . htmlspecialchars($val, ENT_QUOTES | ENT_XML1, 'UTF-8') . '"/>' . "\n";
-    }
-
-    // Work on a local copy so $this->manifestXml stays pristine. This means
-    // repeated saveToDisk() / exportAsAttachedFile() calls on the same instance
-    // do not accumulate duplicate manifest entries.
+    // a validation error cannot leave the archive open. Work on a local copy
+    // so $this->manifestXml stays pristine. This means repeated saveToDisk() /
+    // exportAsAttachedFile() calls on the same instance do not accumulate
+    // duplicate manifest entries. array_unique() drops the duplicates that
+    // segments can add.
     $manifestXml = $this->manifestXml;
-    if ($manifdata !== "") {
-      $closeTag = '</manifest:manifest>';
-      $insertPos = strrpos($manifestXml, $closeTag);
-      if ($insertPos !== FALSE) {
-        $manifestXml = substr_replace($manifestXml, $manifdata, $insertPos, 0);
+    $imageNames = array_unique($this->manifestVars);
+    if ($imageNames !== []) {
+      // Use the namespace prefix of the template's manifest ("manifest:" in
+      // the files that LibreOffice writes).
+      if (!preg_match('#</([A-Za-z_][\w.-]*:)?manifest>\s*$#', $manifestXml, $close, PREG_OFFSET_CAPTURE)) {
+        throw new OdfException('Cannot declare the images: META-INF/manifest.xml has no closing manifest tag');
       }
-      else {
-        // Older fallback: insert after the meta.xml entry line.
-        $anchor = '<manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>';
-        if (strpos($manifestXml, $anchor) !== FALSE) {
-          $manifestXml = str_replace($anchor, $anchor . "\n" . $manifdata, $manifestXml);
+      $prefix = $close[1][0] ?? '';
+      // Without a prefix the manifest uses a default namespace, which does not
+      // apply to attributes: declare a prefix on each entry.
+      $namespace = $prefix === '' ? ' xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"' : '';
+      $prefix = $prefix === '' ? 'manifest:' : $prefix;
+      $manifdata = '';
+      foreach ($imageNames as $val) {
+        if (!isset($this->imageTypes[$val])) {
+          throw new OdfException("Cannot declare the image '$val': its MIME type is unknown");
         }
+        $manifdata .= '<' . $prefix . 'file-entry' . $namespace . ' ' . $prefix . 'media-type="' . htmlspecialchars($this->imageTypes[$val], ENT_QUOTES | ENT_XML1, 'UTF-8') . '" ' . $prefix . 'full-path="Pictures/' . htmlspecialchars($val, ENT_QUOTES | ENT_XML1, 'UTF-8') . '"/>' . "\n";
       }
+      $manifestXml = substr_replace($manifestXml, $manifdata, $close[0][1], 0);
     }
 
     if ($this->file->open($this->tmpfile) !== TRUE) {
@@ -906,10 +929,46 @@ IMG;
     // The @ keeps the notice for an empty or damaged file away from host
     // error handlers; the FALSE result is reported as an OdfException below.
     $size = @getimagesize($path);
-    if ($size === FALSE) {
+    if ($size === FALSE || empty($size[0]) || empty($size[1])) {
       throw new OdfException("Invalid image: '$path'");
     }
     return $size;
+  }
+
+  /**
+   * Check an image file and give it a name in Pictures/.
+   *
+   * Each file gets one name. Two files with the same base name get different
+   * names ("red.png", "red-2.png"), and a name never replaces a picture of
+   * the template.
+   *
+   * @param string $path
+   *   Path to the image.
+   *
+   * @throws \Odtphp\Exceptions\OdfException
+   *   When the file is missing, not readable or not a valid image.
+   *
+   * @return array{0: string, 1: array<int|string, mixed>}
+   *   The name of the image in Pictures/ and the result of getimagesize().
+   *
+   * @internal Used by the image setters of Odf and Segment.
+   */
+  public function registerImage(string $path): array {
+    $size = $this->getImageSizeOrFail($path);
+    $realpath = (string) realpath($path);
+    if (!isset($this->imageNames[$realpath])) {
+      $basename = basename($path);
+      $filename = pathinfo($basename, PATHINFO_FILENAME);
+      $extension = pathinfo($basename, PATHINFO_EXTENSION);
+      $suffix = $extension === '' ? '' : '.' . $extension;
+      $name = $basename;
+      for ($i = 2; in_array($name, $this->imageNames, TRUE) || str_contains($this->manifestXml, 'full-path="Pictures/' . htmlspecialchars($name, ENT_QUOTES | ENT_XML1, 'UTF-8') . '"'); $i++) {
+        $name = $filename . '-' . $i . $suffix;
+      }
+      $this->imageNames[$realpath] = $name;
+      $this->imageTypes[$name] = $size['mime'];
+    }
+    return [$this->imageNames[$realpath], $size];
   }
 
   /**
@@ -955,6 +1014,9 @@ IMG;
       $value = mb_convert_encoding($value, 'UTF-8', $charset);
     }
 
+    if ($this->metaXml === '') {
+      throw new OdfException("Custom property '$key' not found: the document has no meta.xml");
+    }
     $dom = new \DOMDocument();
     $prevErrors = libxml_use_internal_errors(TRUE);
     $loaded = $dom->loadXML($this->metaXml);
@@ -1051,6 +1113,9 @@ IMG;
    * @return bool TRUE if the property exists, FALSE otherwise
    */
   public function customPropertyExists(string $key): bool {
+    if ($this->metaXml === '') {
+      return FALSE;
+    }
     $dom = new \DOMDocument();
     $prevErrors = libxml_use_internal_errors(TRUE);
     $loaded = $dom->loadXML($this->metaXml);

@@ -1,3 +1,5 @@
+<?php
+
 //////////////////////////////////////////////////////////////
 // ODT Letter Generation Based on a Form                    //
 //                                                          // 
@@ -28,7 +30,7 @@ if (!$_POST) {
 	</style>
 	</head>
 <body>
-                <form id="myform" method="POST" action="formulaire.php">
+                <form id="myform" method="POST" action="form.php">
                 <p>
                     <input type="radio" id="invite" name="invite" value="Mrs" checked />Mrs
                     <input type="radio" id="invite" name="invite" value="Mr" />Mr.
@@ -58,9 +60,8 @@ if (!$_POST) {
 $odf->setVars('cyb_date', date("d/m/Y"));
 // form data
 $odf->setVars('cyb_invite', $_POST["invite"]);
-// Handle accented characters using this HTML entity decode trick.
-$odf->setVars('cyb_firstname', html_entity_decode(htmlentities($_POST["firstname"],ENT_NOQUOTES, "utf-8")));
-$odf->setVars('cyb_lastname', html_entity_decode(htmlentities($_POST["lastname"],ENT_NOQUOTES, "utf-8")));
+$odf->setVars('cyb_prenom', $_POST["firstname"]);
+$odf->setVars('cyb_nom', $_POST["lastname"]);
 $odf->setVars('cyb_total', $_POST["total"]);
 
 $odf->exportAsAttachedFile();

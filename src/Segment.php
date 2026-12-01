@@ -203,14 +203,27 @@ class Segment implements \IteratorAggregate, \Countable {
    *   The current segment instance.
    */
   public function setVars(string $key, string|null $value, bool $encode = TRUE, string $charset = 'UTF-8'): self {
-    if (!str_contains($this->xml, $this->odf->getConfig('DELIMITER_LEFT') . $key . $this->odf->getConfig('DELIMITER_RIGHT'))) {
-      throw new SegmentException("var $key not found in {$this->getName()}");
-    }
+    $this->assertVariableExists($key);
     // Convert to UTF-8 first: htmlspecialchars() below expects UTF-8 input.
     $value = ($charset != 'UTF-8') ? mb_convert_encoding($value ?? '', 'UTF-8', $charset) : $value;
     $value = $encode ? htmlspecialchars((string) ($value ?? ''), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401, 'UTF-8') : ($value ?? '');
     $this->vars[$this->odf->getConfig('DELIMITER_LEFT') . $key . $this->odf->getConfig('DELIMITER_RIGHT')] = str_replace("\n", "<text:line-break/>", $value);
     return $this;
+  }
+
+  /**
+   * Throw an exception when a variable is not in the segment.
+   *
+   * @param string $key
+   *   Name of the variable.
+   *
+   * @throws \Odtphp\Exceptions\SegmentException
+   *   When the variable is not found.
+   */
+  private function assertVariableExists(string $key): void {
+    if (!str_contains($this->xml, $this->odf->getConfig('DELIMITER_LEFT') . $key . $this->odf->getConfig('DELIMITER_RIGHT'))) {
+      throw new SegmentException("var $key not found in {$this->getName()}");
+    }
   }
 
   /**
@@ -223,16 +236,20 @@ class Segment implements \IteratorAggregate, \Countable {
    * @param int $page
    *   Anchor to page number (or -1 if anchor-type is as-char).
    * @param int|float|string|null $width
-   *   Width of picture in cm (keep original if null).
+   *   Width of picture in cm. When only the height is given, the width keeps
+   *   the aspect ratio. When both are empty, the original size is used.
    * @param int|float|string|null $height
-   *   Height of picture in cm (keep original if null).
+   *   Height of picture in cm. When only the width is given, the height keeps
+   *   the aspect ratio. When both are empty, the original size is used.
    * @param int|float|string|null $offsetX
-   *   Horizontal offset in cm (required when $page != -1).
+   *   Horizontal offset in cm (ignored if $page is -1, 0 if null).
    * @param int|float|string|null $offsetY
-   *   Vertical offset in cm (required when $page != -1).
+   *   Vertical offset in cm (ignored if $page is -1, 0 if null).
    *
+   * @throws \Odtphp\Exceptions\SegmentException
+   *   If the variable is not found in the segment.
    * @throws \Odtphp\Exceptions\OdfException
-   *   If the image is invalid or offsets are missing for page anchoring.
+   *   If the image is invalid.
    *
    * @return $this
    *   The current segment instance.
@@ -243,16 +260,24 @@ class Segment implements \IteratorAggregate, \Countable {
     $height = $height === NULL ? NULL : (float) $height;
     $offsetX = $offsetX === NULL ? NULL : (float) $offsetX;
     $offsetY = $offsetY === NULL ? NULL : (float) $offsetY;
-    $file = basename($value);
+    $this->assertVariableExists($key);
+    [$file, $size] = $this->odf->registerImage($value);
     $filename = pathinfo($file, PATHINFO_FILENAME);
     $filenameSafe = htmlspecialchars($filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
     $fileSafe = htmlspecialchars($file, ENT_QUOTES | ENT_XML1, 'UTF-8');
-    $size = $this->odf->getImageSizeOrFail($value);
     if (!$width && !$height) {
       [$width, $height] = $size;
       $width *= $this->odf->getPixelToCm();
       $height *= $this->odf->getPixelToCm();
     }
+    elseif (!$height) {
+      $height = $width * $size[1] / $size[0];
+    }
+    elseif (!$width) {
+      $width = $height * $size[0] / $size[1];
+    }
+    $offsetX ??= 0;
+    $offsetY ??= 0;
     $anchor = $page === -1 ? 'text:anchor-type="as-char"' : "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}cm\" svg:y=\"{$offsetY}cm\"";
     $xml = <<<IMG
 <draw:frame draw:style-name="fr1" draw:name="$filenameSafe" {$anchor} svg:width="{$width}cm" svg:height="{$height}cm" draw:z-index="3"><draw:image xlink:href="Pictures/$fileSafe" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>

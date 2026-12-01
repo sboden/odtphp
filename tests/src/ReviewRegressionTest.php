@@ -145,20 +145,17 @@ class ReviewRegressionTest extends OdtTestCase {
     }
   }
 
-  public function testExtensionlessImageDoesNotLeakPclZipTmpDir(): void {
+  public function testExtensionlessImageIsSavedWithItsMimeType(): void {
     $image = $this->tmpPath();
     copy(self::IMAGE, $image);
     $odf = new Odf(__DIR__ . '/files/input/ImageTest.odt', $this->odfPclZipConfig());
     $odf->setImage('test_image', $image);
     $pattern = sys_get_temp_dir() . '/tmpdir_odtphp_*';
     $before = count(glob($pattern) ?: []);
-    try {
-      $odf->saveToDisk($this->tmpPath('.odt'));
-      $this->fail('Expected OdfException for an image without extension');
-    }
-    catch (OdfException $e) {
-      $this->assertStringContainsString('no file extension', $e->getMessage());
-    }
+    $out = $this->tmpPath('.odt');
+    $odf->saveToDisk($out);
+    // The MIME type comes from the file content, not from the file name.
+    $this->assertStringContainsString('manifest:media-type="image/jpeg" manifest:full-path="Pictures/' . basename($image) . '"', $this->zipEntry($out, 'META-INF/manifest.xml'));
     $this->assertCount($before, glob($pattern) ?: []);
   }
 
@@ -183,6 +180,33 @@ class ReviewRegressionTest extends OdtTestCase {
     unlink($image);
     $this->expectException(OdfException::class);
     $odf->saveToDisk($this->tmpPath('.odt'));
+  }
+
+  /**
+   * @return array<string, array{string}>
+   */
+  public static function requiredEntryProvider(): array {
+    return [
+      'content.xml' => ['content.xml'],
+      'manifest.xml' => ['META-INF/manifest.xml'],
+      'styles.xml' => ['styles.xml'],
+    ];
+  }
+
+  /**
+   * @dataProvider requiredEntryProvider
+   */
+  public function testMissingRequiredEntryThrowsOdfException(string $entry): void {
+    $template = $this->tmpPath('.odt');
+    copy(__DIR__ . '/files/input/ImageTest.odt', $template);
+    $zip = new \ZipArchive();
+    $this->assertTrue($zip->open($template));
+    $this->assertTrue($zip->deleteName($entry));
+    $zip->close();
+
+    $this->expectException(OdfException::class);
+    $this->expectExceptionMessage('Error during ' . basename($entry) . ' extraction');
+    new Odf($template, $this->odfPhpZipConfig());
   }
 
   public function testSegmentIsIterable(): void {

@@ -131,10 +131,14 @@ Parameters for all image functions:
 - `$key`: Name of the variable in the template
 - `$value`: Path to the image file
 - `$page`: Page number (-1 for as-char anchoring)
-- `$width`: Width in respective units (null to keep original)
-- `$height`: Height in respective units (null to keep original)
+- `$width`: Width in respective units (null to keep the aspect ratio, or the original size when `$height` is also null)
+- `$height`: Height in respective units (null to keep the aspect ratio, or the original size when `$width` is also null)
 - `$offsetX`: Horizontal offset (ignored if $page is -1)
 - `$offsetY`: Vertical offset (ignored if $page is -1)
+
+Each image file gets one name in `Pictures/` of the document. Two different files
+with the same name (`a/logo.png` and `b/logo.png`) are saved as `logo.png` and
+`logo-2.png`, and a new image never replaces a picture of the template.
 
 Note: While `setImagePixel` accepts measurements in pixels, the ODT format requires millimeters or 
 centimeters internally. The function automatically converts pixel measurements to the appropriate 
@@ -368,9 +372,12 @@ And you make a small change to the previous text it may very well end up as:
 ```
 {variable<text:span text:style-name="T4">s</text:span>_text}]
 ```
-where you don't see the "text:span" part visually, but it is there. And since 
-odtphp plainly matches variables in an ODT file, the variable name will not match 
-anymore and will not be replaced.
+where you don't see the "text:span" part visually, but it is there.
+
+odtphp repairs the variables and segment markers that are split by
+`<text:span>`, `<text:bookmark>` and `<text:soft-page-break/>` when it opens
+the template: the markup is moved after the tag. Other markup in a tag still
+prevents the match.
 
 How to get around that: When you change variable texts, select the variable 
 text (including the begin and end delimiters), copy it, and then use "Paste 
@@ -531,11 +538,33 @@ v4 is that you have to consciously do the upgrade, and you have to test.
 - `getConfig()` return type corrected to `mixed` (was incorrectly `string`).
   It still returns `false` for unknown keys — callers checking `=== false`
   are unaffected.
-- Image MIME types in `META-INF/manifest.xml` are now lowercased (`image/jpeg`
-  instead of `image/JPEG`). This fixes LibreOffice rejecting images with
-  uppercase file extensions.
-- Manifest image entries are now inserted before `</manifest:manifest>` instead
-  of using a fragile newline-offset search near the end of the file.
+- Image MIME types in `META-INF/manifest.xml` now come from the image content
+  (`getimagesize()`), not from the file extension: `photo.jpg` is declared as
+  `image/jpeg` (was `image/jpg`), and images without an extension work.
+- Manifest image entries are now inserted before the closing manifest tag, with
+  the namespace prefix of the template's manifest (`manifest:` or another one).
+  If the manifest has no closing tag, saving throws an `OdfException` (before,
+  the images were silently not declared).
+- Two image files with the same name no longer overwrite each other in
+  `Pictures/`: the second one is saved as `name-2.ext`. A new image never
+  replaces a picture of the template.
+- When only the width or only the height of an image is given, the other one
+  keeps the aspect ratio (before, the XML got an empty size such as
+  `svg:height="cm"`). For page anchoring, a null offset is now `0`.
+- `Odf::setImage()` accepts floats for the width, the height and the offsets
+  (`int|float|null`, was `int|null`).
+- The `setImage*()` methods check that the variable exists before they register
+  the image, so a failed call no longer leaves an unused image in the document.
+- Variables and segment markers that LibreOffice splits with `<text:span>`,
+  bookmarks or soft page breaks are repaired when the template is opened
+  (new class `Odtphp\TemplateCleaner`).
+- A template without `meta.xml` can be opened (`meta.xml` is optional in ODF).
+  `customPropertyExists()` returns `false` and `updateCustomProperty()` throws
+  an `OdfException` for such a template.
+- Segments are no longer read from an HTML-decoded copy of the content XML, so
+  `&amp;amp;` or `&amp;lt;` in the static text of a segment stays escaped (before, the
+  merged XML could be malformed). A segment name that is written with HTML
+  entities in the template no longer matches.
 
 **Correctness fixes:**
 
@@ -560,8 +589,6 @@ v4 is that you have to consciously do the upgrade, and you have to test.
 
 - `moveRowSegments()` rewired to a single `preg_replace_callback` pass —
   was a nested `preg_match_all` + per-row `preg_match` loop.
-- `html_entity_decode()` on the full content XML is now cached and only
-  recomputed when the XML actually changes (`segmentExists()`, `setSegment()`).
 - Segment image files are batch-added inside `saveInternal()` instead of
   opening and closing the ZIP archive on every `merge()` call.
 
