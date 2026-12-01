@@ -246,6 +246,7 @@ class Segment implements \IteratorAggregate, \Countable {
     $file = basename($value);
     $filename = pathinfo($file, PATHINFO_FILENAME);
     $filenameSafe = htmlspecialchars($filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
+    $fileSafe = htmlspecialchars($file, ENT_QUOTES | ENT_XML1, 'UTF-8');
     $size = $this->odf->getImageSizeOrFail($value);
     if (!$width && !$height) {
       [$width, $height] = $size;
@@ -254,7 +255,7 @@ class Segment implements \IteratorAggregate, \Countable {
     }
     $anchor = $page === -1 ? 'text:anchor-type="as-char"' : "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}cm\" svg:y=\"{$offsetY}cm\"";
     $xml = <<<IMG
-<draw:frame draw:style-name="fr1" draw:name="$filenameSafe" {$anchor} svg:width="{$width}cm" svg:height="{$height}cm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
+<draw:frame draw:style-name="fr1" draw:name="$filenameSafe" {$anchor} svg:width="{$width}cm" svg:height="{$height}cm" draw:z-index="3"><draw:image xlink:href="Pictures/$fileSafe" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
 IMG;
     $this->images[$value] = $file;
     if (!in_array($file, $this->manifestVars, TRUE)) {

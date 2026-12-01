@@ -406,6 +406,7 @@ class Odf {
     $file = basename($value);
     $filename = pathinfo($file, PATHINFO_FILENAME);
     $filenameSafe = htmlspecialchars($filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
+    $fileSafe = htmlspecialchars($file, ENT_QUOTES | ENT_XML1, 'UTF-8');
     $size = $this->getImageSizeOrFail($value);
     if (!$width && !$height) {
       [$width, $height] = $size;
@@ -414,7 +415,7 @@ class Odf {
     }
     $anchor = $page === -1 ? 'text:anchor-type="as-char"' : "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}cm\" svg:y=\"{$offsetY}cm\"";
     $xml = <<<IMG
-<draw:frame draw:style-name="fr1" draw:name="$filenameSafe" {$anchor} svg:width="{$width}cm" svg:height="{$height}cm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
+<draw:frame draw:style-name="fr1" draw:name="$filenameSafe" {$anchor} svg:width="{$width}cm" svg:height="{$height}cm" draw:z-index="3"><draw:image xlink:href="Pictures/$fileSafe" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
 IMG;
 
     $this->images[$value] = $file;
@@ -452,6 +453,7 @@ IMG;
     $file = basename($value);
     $filename = pathinfo($file, PATHINFO_FILENAME);
     $filenameSafe = htmlspecialchars($filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
+    $fileSafe = htmlspecialchars($file, ENT_QUOTES | ENT_XML1, 'UTF-8');
     $size = $this->getImageSizeOrFail($value);
 
     if (!$width && !$height) {
@@ -471,7 +473,7 @@ IMG;
         "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}mm\" svg:y=\"{$offsetY}mm\"";
 
     $xml = <<<IMG
-<draw:frame draw:style-name="fr1" draw:name="$filenameSafe" {$anchor} svg:width="{$width}mm" svg:height="{$height}mm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
+<draw:frame draw:style-name="fr1" draw:name="$filenameSafe" {$anchor} svg:width="{$width}mm" svg:height="{$height}mm" draw:z-index="3"><draw:image xlink:href="Pictures/$fileSafe" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
 IMG;
 
     $this->images[$value] = $file;
@@ -509,6 +511,7 @@ IMG;
     $file = basename($value);
     $filename = pathinfo($file, PATHINFO_FILENAME);
     $filenameSafe = htmlspecialchars($filename, ENT_QUOTES | ENT_XML1, 'UTF-8');
+    $fileSafe = htmlspecialchars($file, ENT_QUOTES | ENT_XML1, 'UTF-8');
     $size = $this->getImageSizeOrFail($value);
 
     if (!$width && !$height) {
@@ -532,7 +535,7 @@ IMG;
         "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetXMm}mm\" svg:y=\"{$offsetYMm}mm\"";
 
     $xml = <<<IMG
-<draw:frame draw:style-name="fr1" draw:name="$filenameSafe" {$anchor} svg:width="{$widthMm}mm" svg:height="{$heightMm}mm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
+<draw:frame draw:style-name="fr1" draw:name="$filenameSafe" {$anchor} svg:width="{$widthMm}mm" svg:height="{$heightMm}mm" draw:z-index="3"><draw:image xlink:href="Pictures/$fileSafe" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
 IMG;
 
     $this->images[$value] = $file;
@@ -627,7 +630,9 @@ IMG;
     }
     $string = preg_quote($segment->getName(), '@');
     $reg = '@\[!--\sBEGIN\s' . $string . '\s--\](.*)\[!--.+END\s' . $string . '\s--\]@smU';
-    $result = preg_replace($reg, $segment->getXmlParsed(), $this->contentXml);
+    // A callback, so that $n and \n in segment values are not read as backreferences.
+    $parsed = $segment->getXmlParsed();
+    $result = preg_replace_callback($reg, static fn(): string => $parsed, $this->contentXml);
     if ($result === NULL) {
       throw new OdfException($segment->getName() . ' cannot be merged: ' . preg_last_error_msg());
     }
@@ -783,7 +788,7 @@ IMG;
       if ($ext === '') {
         throw new OdfException("Cannot determine image MIME type for '$val': no file extension");
       }
-      $manifdata .= '<manifest:file-entry manifest:media-type="image/' . $ext . '" manifest:full-path="Pictures/' . $val . '"/>' . "\n";
+      $manifdata .= '<manifest:file-entry manifest:media-type="image/' . htmlspecialchars($ext, ENT_QUOTES | ENT_XML1, 'UTF-8') . '" manifest:full-path="Pictures/' . htmlspecialchars($val, ENT_QUOTES | ENT_XML1, 'UTF-8') . '"/>' . "\n";
     }
 
     // Work on a local copy so $this->manifestXml stays pristine. This means

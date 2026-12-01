@@ -27,7 +27,10 @@ class ReviewRegressionTest extends OdtTestCase {
 
   protected function tearDown(): void {
     foreach ($this->cleanup as $path) {
-      if (file_exists($path)) {
+      if (is_dir($path)) {
+        rmdir($path);
+      }
+      elseif (file_exists($path)) {
         unlink($path);
       }
     }
@@ -189,6 +192,89 @@ class ReviewRegressionTest extends OdtTestCase {
       $names[] = $child->getName();
     }
     $this->assertSame(['employees'], $names);
+  }
+
+  /**
+   * Copy the test image to a file whose name holds XML special characters.
+   */
+  private function imageWithXmlSpecialName(): string {
+    $dir = $this->tmpPath('_dir');
+    mkdir($dir);
+    $image = $dir . '/x" q="<&.jpg';
+    copy(self::IMAGE, $image);
+    // Files first: tearDown() removes paths in order.
+    array_unshift($this->cleanup, $image);
+    return $image;
+  }
+
+  /**
+   * Assert that the image file name is escaped in content.xml and manifest.xml.
+   */
+  private function assertImageNameEscaped(string $out): void {
+    $name = 'x" q="<&.jpg';
+    $dom = new \DOMDocument();
+    $this->assertTrue(@$dom->loadXML($this->zipEntry($out, 'content.xml')), 'content.xml is not well-formed');
+    $images = $dom->getElementsByTagNameNS('urn:oasis:names:tc:opendocument:xmlns:drawing:1.0', 'image');
+    $this->assertSame(1, $images->length);
+    $this->assertSame('Pictures/' . $name, $images->item(0)->getAttributeNS('http://www.w3.org/1999/xlink', 'href'));
+
+    $this->assertTrue(@$dom->loadXML($this->zipEntry($out, 'META-INF/manifest.xml')), 'manifest.xml is not well-formed');
+    $paths = [];
+    foreach ($dom->getElementsByTagNameNS('urn:oasis:names:tc:opendocument:xmlns:manifest:1.0', 'file-entry') as $entry) {
+      $paths[] = $entry->getAttributeNS('urn:oasis:names:tc:opendocument:xmlns:manifest:1.0', 'full-path');
+    }
+    $this->assertContains('Pictures/' . $name, $paths);
+
+    // The ZIP entry keeps the raw name, so the escaped href resolves to it.
+    $this->zipEntry($out, 'Pictures/' . $name);
+  }
+
+  /**
+   * @return array<string, array{string}>
+   */
+  public static function imageSetterProvider(): array {
+    return [
+      'setImage' => ['setImage'],
+      'setImageMm' => ['setImageMm'],
+      'setImagePixel' => ['setImagePixel'],
+    ];
+  }
+
+  /**
+   * @dataProvider imageSetterProvider
+   */
+  public function testImageFileNameIsXmlEscaped(string $method): void {
+    $odf = new Odf(__DIR__ . '/files/input/ImageTest.odt', $this->odfPhpZipConfig());
+    $odf->$method('test_image', $this->imageWithXmlSpecialName());
+    $out = $this->tmpPath('.odt');
+    $odf->saveToDisk($out);
+    $this->assertImageNameEscaped($out);
+  }
+
+  public function testSegmentImageFileNameIsXmlEscaped(): void {
+    $odf = new Odf(__DIR__ . '/files/input/NestedSegmentTest.odt', $this->odfPhpZipConfig());
+    $segment = $odf->setSegment('departments');
+    $segment->setImage('department_name', $this->imageWithXmlSpecialName());
+    $segment->merge();
+    $odf->mergeSegment($segment);
+    $out = $this->tmpPath('.odt');
+    $odf->saveToDisk($out);
+    $this->assertImageNameEscaped($out);
+  }
+
+  public function testMergeSegmentKeepsBackreferenceSyntaxLiteral(): void {
+    // Each of these is special in a preg_replace() replacement string.
+    $value = 'cost $0 ${1} \\1 \\\\ end';
+    $odf = new Odf(__DIR__ . '/files/input/NestedSegmentTest.odt', $this->odfPhpZipConfig());
+    $segment = $odf->setSegment('departments');
+    $segment->setVars('department_name', $value);
+    $segment->merge();
+    $odf->mergeSegment($segment);
+    $out = $this->tmpPath('.odt');
+    $odf->saveToDisk($out);
+    $content = $this->zipEntry($out, 'content.xml');
+    $this->assertStringContainsString($value, $content);
+    $this->assertStringNotContainsString('BEGIN departments', $content);
   }
 
 }
