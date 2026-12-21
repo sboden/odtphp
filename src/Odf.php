@@ -609,11 +609,13 @@ IMG;
     // Groups: (1) row attributes  (2) content before BEGIN  (3) full segment
     // name e.g. "row.myTable"  (4) content between BEGIN and END  (5) content
     // after END marker (before </table:table-row>).
-    // Group 2 stops at any other row tag, so that the match starts at the row
-    // that holds the BEGIN marker and not at an earlier row of the document.
-    // It is possessive, so that large rows do not reach the backtrack limit.
-    $beforeBegin = '(?:[^<\[]++|<(?!/?table:table-row(?![\w-]))|\[(?!!--\sBEGIN\srow.))*+';
-    $pattern = '#<table:table-row(?![\w-])([^>]*)>(' . $beforeBegin . ')\[!--\sBEGIN\s(row.[\S]*)\s--\](.*)\[!--\sEND\s\3\s--\](.*)</table:table-row>#smU';
+    // Group 2 can hold complete nested rows, but no other row tag, so that the
+    // match starts at the row that holds the BEGIN marker and not at an earlier
+    // row of the document. An empty row (<table:table-row/>) cannot start a
+    // match. Group 2 is possessive, to limit backtracking on large rows.
+    $text = '[^<\[]++|<(?!/?table:table-row(?![\w-]))|\[(?!!--\sBEGIN\srow.[\S]*\s--\])';
+    $pattern = '#<table:table-row(?![\w-])([^>]*)(?<!/)>((?:' . $text . '|(?&row))*+)\[!--\sBEGIN\s(row.[\S]*)\s--\](.*)\[!--\sEND\s\3\s--\](.*)</table:table-row>'
+      . '(?(DEFINE)(?<row><table:table-row(?![\w-])(?:[^>]*/>|[^>]*>(?:' . $text . '|(?&row))*+</table:table-row>)))#smU';
     $result = preg_replace_callback(
       $pattern,
       static function (array $m): string {

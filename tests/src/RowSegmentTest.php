@@ -111,4 +111,38 @@ class RowSegmentTest extends OdtTestCase {
     $this->assertSame(1, substr_count($odf->setSegment('item')->getXml(), '<table:table-row'));
   }
 
+  public function testNestedTableBeforeTheMarkerInTheSameRow(): void {
+    $odf = $this->open(
+      '<table:table>' . $this->row('Header') . '<table:table-row><table:table>' . $this->row('n') . '<table:table-row/></table:table>'
+      . '<text:p>[!-- BEGIN row.item --]{name}[!-- END row.item --]</text:p></table:table-row></table:table>'
+    );
+
+    $item = $odf->setSegment('item');
+    foreach (['one', 'two'] as $name) {
+      $item->setVars('name', $name);
+      $item->merge();
+    }
+    $odf->mergeSegment($item);
+
+    $this->assertSame('Header|n|one|n|two|', $this->content($odf));
+  }
+
+  public function testOtherMarkerBeforeTheSegmentInTheSameRow(): void {
+    $odf = $this->open(
+      '<table:table><table:table-row><text:p>[!-- BEGIN row --]x[!-- END row --]</text:p>'
+      . '<text:p>[!-- BEGIN row.item --]{name}[!-- END row.item --]</text:p></table:table-row></table:table>'
+    );
+
+    $this->assertStringStartsWith('<table:table-row', $odf->setSegment('item')->getXml());
+  }
+
+  public function testEmptyRowDoesNotStartASegment(): void {
+    $odf = $this->open(
+      '<table:table><table:table-row/>' . $this->row('Header') . '</table:table>'
+      . '<text:p>[!-- BEGIN row.item --]{name}[!-- END row.item --]</text:p><table:table>' . $this->row('Total') . '</table:table>'
+    );
+
+    $this->assertSame('{name}', $odf->setSegment('row.item')->getXml());
+  }
+
 }
