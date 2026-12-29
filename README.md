@@ -496,6 +496,15 @@ during my personal time.
 
 ### Upgrade plan
 
+#### From v4.0.1 to v4.0.2
+This is a bugfix release without API changes. It improves the v4.0.1 fix for
+table row segments (`[!-- BEGIN row.name --]`):
+- A row segment is found again when a nested table, or a segment named `row`,
+  comes before it in the same table row. v4.0.1 threw "segment not found".
+- An empty row (`<table:table-row/>`) directly above the segment row is no longer
+  repeated for every item.
+- A row segment in the first row of a nested table no longer gives malformed XML.
+
 #### From v4.0.0 to v4.0.1
 This is a bugfix release without API changes. Upgrade if your templates use
 table row segments (`[!-- BEGIN row.name --]`): v4.0.0 repeated the rows above
@@ -509,9 +518,9 @@ v4 is that you have to consciously do the upgrade, and you have to test.
 
 **Quick upgrade checklist:**
 
-1. Update the constraint in your `composer.json` to `"sboden/odtphp": "^4.0.1"`
-   and run `composer update sboden/odtphp`. Skip v4.0.0: it repeats header rows
-   in tables that use row segments (see "From v4.0.0 to v4.0.1" above).
+1. Update the constraint in your `composer.json` to `"sboden/odtphp": "^4.0.2"`
+   and run `composer update sboden/odtphp`. Skip v4.0.0 and v4.0.1: they have
+   bugs in tables that use row segments (see the sections above).
 2. Replace every direct read of `$segment->manifestVars` with
    `$segment->getManifestVars()`.
 3. Replace calls to `setCustomProperty()` with `updateCustomProperty()`
@@ -659,6 +668,8 @@ There should be no issues upgrading; only new functionality and small bugfixes
 were added.
 
 ### Version History
+- v4.0.2 - 29Dec2026: Better fix for table row segments: nested tables, empty rows
+  and other segments before the marker (pull request #4 by xballoy)
 - v4.0.1 - 29Dec2026: Fix table row segments that repeated the rows above them,
   such as the header row, for every item (bug introduced in v4.0.0)
 - v4.0.0 - 01Dec2026: Code quality, correctness, and performance pass,
