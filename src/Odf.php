@@ -606,11 +606,16 @@ IMG;
   private function moveRowSegments(): void {
     // Single-pass: match table rows that directly contain a row.* segment tag
     // and move the BEGIN/END markers outside the row in one regex sweep.
-    // Groups: (1) row attributes  (2) content before BEGIN, which must not run
-    // past the end of the row into a later one  (3) full segment
+    // Groups: (1) row attributes  (2) content before BEGIN  (3) full segment
     // name e.g. "row.myTable"  (4) content between BEGIN and END  (5) content
     // after END marker (before </table:table-row>).
-    $pattern = '#<table:table-row([^>]*)>((?:[^<\[]++|<(?!/table:table-row>)|\[(?!!--\sBEGIN\srow.))*+)\[!--\sBEGIN\s(row.[\S]*)\s--\](.*)\[!--\sEND\s\3\s--\](.*)</table:table-row>#smU';
+    // Group 2 can hold complete nested rows, but no other row tag, so that the
+    // match starts at the row that holds the BEGIN marker and not at an earlier
+    // row of the document. An empty row (<table:table-row/>) cannot start a
+    // match. Group 2 is possessive, to limit backtracking on large rows.
+    $text = '[^<\[]++|<(?!/?table:table-row(?![\w-]))|\[(?!!--\sBEGIN\srow.[\S]*\s--\])';
+    $pattern = '#<table:table-row(?![\w-])([^>]*)(?<!/)>((?:' . $text . '|(?&row))*+)\[!--\sBEGIN\s(row.[\S]*)\s--\](.*)\[!--\sEND\s\3\s--\](.*)</table:table-row>'
+      . '(?(DEFINE)(?<row><table:table-row(?![\w-])(?:[^>]*/>|[^>]*>(?:' . $text . '|(?&row))*+</table:table-row>)))#smU';
     $result = preg_replace_callback(
       $pattern,
       static function (array $m): string {
