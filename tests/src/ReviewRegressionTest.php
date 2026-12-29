@@ -323,4 +323,44 @@ class ReviewRegressionTest extends OdtTestCase {
     $this->assertSame(['TitreArticle', 'Title 1Text 1', 'Title 2Text 2', 'Title 3Text 3'], $rows);
   }
 
+  /**
+   * With strict detection, mb_convert_encoding() returns FALSE when no charset
+   * of the list matches. The value must not disappear without an error.
+   *
+   * @dataProvider unconvertibleValueProvider
+   */
+  public function testUnconvertibleValueThrows(string $exception, callable $setValue): void {
+    $previous = (string) ini_get('mbstring.strict_detection');
+    ini_set('mbstring.strict_detection', '1');
+    try {
+      $this->expectException($exception);
+      // The @ hides the PHP warning about the failed detection.
+      @$setValue("\xFF\x80", 'ASCII,UTF-8');
+    }
+    finally {
+      ini_set('mbstring.strict_detection', $previous);
+    }
+  }
+
+  /**
+   * @return array<string, array{class-string<\Throwable>, callable}>
+   */
+  public static function unconvertibleValueProvider(): array {
+    $template = __DIR__ . '/files/fixtures/segment-images.odt';
+    return [
+      'Odf::setVars' => [
+        OdfException::class,
+        static fn(string $value, string $charset) => (new Odf(__DIR__ . '/files/input/BasicTest1.odt'))->setVars('titre', $value, TRUE, $charset),
+      ],
+      'Segment::setVars' => [
+        SegmentException::class,
+        static fn(string $value, string $charset) => (new Odf($template))->setSegment('rows')->setVars('name', $value, TRUE, $charset),
+      ],
+      'Odf::updateCustomProperty' => [
+        OdfException::class,
+        static fn(string $value, string $charset) => (new Odf(__DIR__ . '/files/input/CustomPropertiesTest.odt'))->updateCustomProperty('Name', $value, TRUE, $charset),
+      ],
+    ];
+  }
+
 }

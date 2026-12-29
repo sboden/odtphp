@@ -2,7 +2,6 @@ vendor/
 build/
 bin/
 .idea/
-.github/
 .phpunit.result.cache
 test-results.xml
 

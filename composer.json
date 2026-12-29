@@ -9,11 +9,18 @@
     "type": "library",
     "homepage": "https://github.com/sboden/odtphp",
     "require": {
-        "php": ">=8.1"
+        "php": ">=8.1",
+        "ext-dom": "*",
+        "ext-mbstring": "*"
+    },
+    "suggest": {
+        "ext-zip": "Needed for PhpZipProxy, the default ZIP_PROXY (recommended)",
+        "ext-zlib": "Needed for PclZipProxy, the alternative ZIP_PROXY"
     },
     "require-dev": {
         "dealerdirect/phpcodesniffer-composer-installer": "^1.0",
         "drupal/coder": "^8.3",
+        "phpstan/phpstan": "^2.1",
         "phpunit/phpunit": "^10.4",
         "scrutinizer/ocular": "^1.9",
         "symfony/var-dumper": "^6.4"

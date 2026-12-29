@@ -4311,6 +4311,10 @@ class PclZip
       $p_local_header['size']            = $p_central_header['size'];
       $p_local_header['compressed_size'] = $p_central_header['compressed_size'];
       $p_local_header['crc']             = $p_central_header['crc'];
+      // odtphp patch: the entry is rewritten without a data descriptor, so
+      // clear the bit that announces one. Otherwise the archive is invalid.
+      $p_local_header['flag'] &= ~8;
+      $p_central_header['flag'] &= ~8;
     }
 
     // ----- Return

@@ -63,7 +63,7 @@ class PhpZipProxy implements ZipInterface {
    * @param string $name
    *   The name of the file to extract.
    *
-   * @return string|bool
+   * @return string|false
    *   The content of the file as a string, or FALSE if retrieval fails.
    */
   public function getFromName($name): string|bool {

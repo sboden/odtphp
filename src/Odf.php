@@ -87,14 +87,14 @@ class Odf {
   /**
    * Manifest variables for image tracking.
    *
-   * @var array<string, string>
+   * @var array<int, string>
    */
   protected array $manifestVars = [];
 
   /**
    * Document segments.
    *
-   * @var array<int, Segment>
+   * @var array<string, Segment>
    */
   protected array $segments = [];
 
@@ -142,10 +142,10 @@ class Odf {
 
     // Validate configuration components.
     $this->validateTemporaryDirectory();
-    $this->validateZipProxy();
+    $zipProxyClass = $this->validateZipProxy();
 
     // Process file.
-    $this->processZipFile();
+    $this->processZipFile($zipProxyClass);
   }
 
   /**
@@ -193,10 +193,10 @@ class Odf {
    * @throws \Odtphp\Exceptions\OdfException
    *   If the ZIP proxy class is invalid or does not implement the required interface.
    *
-   * @return void
-   *   Validates the ZIP proxy class configuration.
+   * @return class-string<\Odtphp\Zip\ZipInterface>
+   *   The validated ZIP proxy class.
    */
-  private function validateZipProxy(): void {
+  private function validateZipProxy(): string {
     $zipProxyClass = $this->config['ZIP_PROXY'];
 
     if (!class_exists($zipProxyClass)) {
@@ -206,10 +206,15 @@ class Odf {
     if (!is_subclass_of($zipProxyClass, ZipInterface::class)) {
       throw new OdfException("$zipProxyClass must implement ZipInterface");
     }
+
+    return $zipProxyClass;
   }
 
   /**
    * Process the ZIP file and extract necessary XML contents.
+   *
+   * @param class-string<\Odtphp\Zip\ZipInterface> $zipHandlerClass
+   *   The validated ZIP proxy class.
    *
    * @throws \Odtphp\Exceptions\OdfException
    *   If the file cannot be processed or XML contents cannot be extracted.
@@ -217,14 +222,13 @@ class Odf {
    * @return void
    *   Processes the ZIP file and extracts required XML contents.
    */
-  private function processZipFile(): void {
+  private function processZipFile(string $zipHandlerClass): void {
     // Validate file existence.
     if (!file_exists($this->filename)) {
       throw new OdfException("File '{$this->filename}' does not exist");
     }
 
     // Create ZIP handler.
-    $zipHandlerClass = $this->config['ZIP_PROXY'];
     $this->file = new $zipHandlerClass();
 
     // Open ZIP file.
@@ -291,10 +295,11 @@ class Odf {
    *   Creates a temporary copy of the ODT file.
    */
   private function createTemporaryFileCopy(): void {
-    $this->tmpfile = tempnam($this->config['PATH_TO_TMP'], 'odtphp_');
-    if ($this->tmpfile === FALSE) {
+    $tmpfile = tempnam($this->config['PATH_TO_TMP'], 'odtphp_');
+    if ($tmpfile === FALSE) {
       throw new OdfException('Error creating temporary file');
     }
+    $this->tmpfile = $tmpfile;
     if (!copy($this->filename, $this->tmpfile)) {
       throw new OdfException("Failed to create temporary copy of '{$this->filename}'");
     }
@@ -337,6 +342,9 @@ class Odf {
     // Convert to UTF-8 first: htmlspecialchars() below expects UTF-8 input.
     if ($charset !== 'UTF-8') {
       $value = mb_convert_encoding($value ?? '', 'UTF-8', $charset);
+      if ($value === FALSE) {
+        throw new OdfException("Could not convert the value of $key from $charset to UTF-8");
+      }
     }
 
     // Handle encoding.
@@ -531,10 +539,10 @@ IMG;
    *   Path to the picture.
    * @param int $page
    *   Page number to anchor the image to (-1 for as-char anchoring)
-   * @param int|null $width
+   * @param float|null $width
    *   Width of the picture in pixels (null to keep the aspect ratio, or the
    *   original size when the height is also null)
-   * @param int|null $height
+   * @param float|null $height
    *   Height of the picture in pixels (null to keep the aspect ratio, or the
    *   original size when the width is also null)
    * @param int $offsetX
@@ -1001,10 +1009,10 @@ IMG;
    * The property must already exist in the document. To add new custom
    * properties, use the LibreOffice GUI (File > Properties > Custom Properties).
    *
-   * @param string $key
-   *   Name of the custom property to update.
-   * @param string $value
-   *   New value for the property.
+   * @param mixed $key
+   *   Name of the custom property to update. Must be a string.
+   * @param mixed $value
+   *   New value for the property. Must be a string.
    * @param bool $encode
    *   Whether to encode special XML characters for safe XML output.
    * @param string $charset
@@ -1018,6 +1026,9 @@ IMG;
     // Convert to UTF-8 before any encoding.
     if ($charset !== 'UTF-8') {
       $value = mb_convert_encoding($value, 'UTF-8', $charset);
+      if ($value === FALSE) {
+        throw new OdfException("Could not convert the value of $key from $charset to UTF-8");
+      }
     }
 
     if ($this->metaXml === '') {

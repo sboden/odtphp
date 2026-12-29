@@ -111,14 +111,14 @@ class PclZipProxy implements ZipInterface {
    * @param string $name
    *   The name of the file to extract.
    *
-   * @return string|bool
+   * @return string|false
    *   The content of the file as a string, or FALSE if retrieval fails.
    */
   public function getFromName($name): string|bool {
-    if (FALSE === $this->opened) {
+    if (FALSE === $this->opened || $this->pclzip === NULL) {
       return FALSE;
     }
-    $name = preg_replace("/(?:\.|\/)*(.*)/", "\\1", $name);
+    $name = ltrim($name, './');
     $extraction = $this->pclzip->extract(PCLZIP_OPT_BY_NAME, $name, PCLZIP_OPT_EXTRACT_AS_STRING);
     if (!empty($extraction)) {
       return $extraction[0]['content'];
@@ -138,13 +138,13 @@ class PclZipProxy implements ZipInterface {
    *   TRUE if the file has been successfully added.
    */
   public function addFromString($localname, $contents): bool {
-    if (FALSE === $this->opened) {
+    if (FALSE === $this->opened || $this->pclzip === NULL) {
       return FALSE;
     }
     if (file_exists($this->filename) && !is_writable($this->filename)) {
       return FALSE;
     }
-    $localname = preg_replace("/(?:\.|\/)*(.*)/", "\\1", $localname);
+    $localname = ltrim($localname, './');
     $localpath = dirname($localname);
     $tmpfilename = $this->tmpDir . '/' . basename($localname);
     if (FALSE !== file_put_contents($tmpfilename, $contents)) {
@@ -170,7 +170,7 @@ class PclZipProxy implements ZipInterface {
    *   TRUE if the file has been successfully added.
    */
   public function addFile($filename, $localname = NULL): bool {
-    if (FALSE === $this->opened) {
+    if (FALSE === $this->opened || $this->pclzip === NULL) {
       return FALSE;
     }
     if (!file_exists($filename)) {
@@ -180,7 +180,7 @@ class PclZipProxy implements ZipInterface {
       return FALSE;
     }
     if (isset($localname)) {
-      $localname = preg_replace("/(?:\.|\/)*(.*)/", "\\1", $localname);
+      $localname = ltrim($localname, './');
       $localpath = dirname($localname);
       $tmpfilename = $this->tmpDir . '/' . basename($localname);
     }

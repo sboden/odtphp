@@ -1,0 +1,12 @@
+includes:
+  - phpstan-baseline.neon
+
+parameters:
+  level: 8
+  phpVersion:
+    min: 80100
+    max: 80699
+  paths:
+    - src
+  scanFiles:
+    - lib/pclzip.lib.php

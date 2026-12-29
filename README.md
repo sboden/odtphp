@@ -6,7 +6,8 @@ A PHP library for creating and manipulating ODT (OpenDocument Text) files.
 
 - PHP 8.1 or higher
 - PHP ZIP Extension or PclZip library. PHP ZIP Extension is recommended as we will probably
-  remove the PclZip library sometime in the future.
+  remove the PclZip library sometime in the future. The PclZip library needs the PHP zlib extension.
+- PHP DOM and mbstring extensions
 
 ## Installation
 
@@ -254,6 +255,9 @@ The test suite covers various aspects of the ODT templating functionality:
 5. **Custom Property Test** (`SetCustomPropertyTest.php`):
    - Test custom propertyfunctionality
 
+6. **ZIP Integrity Test** (`ZipIntegrityTest.php`):
+   - Check that saved documents are valid ZIP files, with a LibreOffice 25 template
+
 Each test is designed to ensure the robustness and reliability of the ODT 
 templating library across different use cases and configurations.
 
@@ -273,6 +277,40 @@ On Linux:
 # Go to the root of odtphp, then:
 composer install
 vendor/bin/phpcs --standard="Drupal,DrupalPractice" -n --extensions="php,module,inc,install,test,profile,theme" src
+```
+
+### Static Analysis
+
+```bash
+# Go to the root of odtphp, then:
+composer install
+vendor/bin/phpstan analyse --memory-limit=1G
+
+# Check one file
+vendor/bin/phpstan analyse --memory-limit=1G src/Odf.php
+
+# Update the baseline
+vendor/bin/phpstan analyse --memory-limit=1G --generate-baseline --allow-empty-baseline
+```
+
+PHPStan reads `phpstan.neon.dist`: it checks `src/` at level 8. Issues in
+`phpstan-baseline.neon` are not reported. There are none at the moment: fix new
+issues in the code, and use the baseline only if that is not possible.
+
+When you fix an issue from the baseline, PHPStan reports that its entry no longer
+matches: update the baseline. This also records new issues, so check the diff of
+`phpstan-baseline.neon` before you commit it.
+
+A warning about `phpstan_turbo` ("Unable to load dynamic library") means that your
+system has an older glibc than this PHPStan extension needs. The analysis still
+works. To avoid the warning, run PHPStan in the Docker test image:
+
+```bash
+# Builds the image if necessary, and runs the tests
+./run-tests-multi-php.sh 8.3
+
+docker run --rm -v "$PWD:/src:ro" odtphp-test:php8.3 \
+  bash -c 'cp -r /src/. /app && vendor/bin/phpstan analyse --no-progress --memory-limit=1G'
 ```
 
 
@@ -496,6 +534,40 @@ during my personal time.
 
 ### Upgrade plan
 
+#### From v4.0.2 to v4.1.0
+This release has bugfixes and new extension requirements. There are no API
+changes: if you only use the public methods, you don't have to change your code.
+
+**Before you upgrade:**
+
+- Make sure that the PHP extensions `dom` and `mbstring` are installed, also on
+  your build server. `composer.json` now requires them, so without them Composer
+  does not install v4.1.0. The `symfony/polyfill-mbstring` package can replace
+  `mbstring`. Check with `composer check-platform-reqs` after the upgrade.
+- `composer.json` suggests `zip` (for `PhpZipProxy`, the default) and `zlib` (for
+  `PclZipProxy`). You need the one for the ZIP proxy that you use.
+
+**Bugfixes:**
+
+- `PclZipProxy` no longer saves invalid ZIP files when the template has entries
+  with a data descriptor, such as templates from LibreOffice 25. If you use
+  `PclZipProxy`, generate the affected documents again. `PhpZipProxy` did not have
+  this bug. The fix comes from [atos-df-rennes/odtphp](https://github.com/atos-df-rennes/odtphp).
+- A value that cannot be converted to UTF-8 is no longer lost without an error.
+  `Odf::setVars()` and `Odf::updateCustomProperty()` now throw an `OdfException`,
+  and `Segment::setVars()` throws a `SegmentException`. This only happens when
+  `mbstring.strict_detection` is on and `$charset` is a list, such as
+  `ASCII,UTF-8`.
+- When the temporary file cannot be created, you get an `OdfException` instead of
+  a `TypeError`.
+- The `Odtphp\Attributes\AllowDynamicProperties` attribute can be used. Before, PHP
+  threw an error when the attribute was instantiated.
+
+**New tooling:**
+
+- GitHub Actions runs PHPUnit on PHP 8.1 – 8.6, and PHPStan (level 8), for every
+  pull request.
+
 #### From v4.0.1 to v4.0.2
 This is a bugfix release without API changes. It improves the v4.0.1 fix for
 table row segments (`[!-- BEGIN row.name --]`):
@@ -518,7 +590,7 @@ v4 is that you have to consciously do the upgrade, and you have to test.
 
 **Quick upgrade checklist:**
 
-1. Update the constraint in your `composer.json` to `"sboden/odtphp": "^4.0.2"`
+1. Update the constraint in your `composer.json` to `"sboden/odtphp": "^4.1.0"`
    and run `composer update sboden/odtphp`. Skip v4.0.0 and v4.0.1: they have
    bugs in tables that use row segments (see the sections above).
 2. Replace every direct read of `$segment->manifestVars` with
@@ -668,6 +740,9 @@ There should be no issues upgrading; only new functionality and small bugfixes
 were added.
 
 ### Version History
+- v4.1.0 - 29Dec2026: Fix invalid ZIP files with PclZipProxy (LibreOffice 25
+  templates), report values that cannot be converted to UTF-8, require the PHP
+  extensions dom and mbstring, add PHPStan and GitHub Actions
 - v4.0.2 - 29Dec2026: Better fix for table row segments: nested tables, empty rows
   and other segments before the marker (pull request #4 by xballoy)
 - v4.0.1 - 29Dec2026: Fix table row segments that repeated the rows above them,

@@ -10,7 +10,7 @@ namespace Odtphp\Attributes;
  * This attribute provides backward compatibility for classes that need
  * to use dynamic properties in PHP versions that have disabled them by default.
  */
-#[Attribute(Attribute::TARGET_CLASS)]
+#[\Attribute(\Attribute::TARGET_CLASS)]
 final class AllowDynamicProperties {
 
   public function __construct() {}

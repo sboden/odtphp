@@ -15,6 +15,8 @@ use Odtphp\Exceptions\SegmentException;
  *
  * @copyright GPL License 2008 - Julien Pauli - Cyril PIERRE de GEYER - Anaska (http://www.anaska.com)
  * @license http://www.gnu.org/copyleft/gpl.html GPL License
+ *
+ * @implements \IteratorAggregate<int, Segment>
  */
 class Segment implements \IteratorAggregate, \Countable {
   /**
@@ -117,7 +119,7 @@ class Segment implements \IteratorAggregate, \Countable {
   /**
    * Implements the IteratorAggregate interface.
    *
-   * @return \RecursiveIteratorIterator
+   * @return \RecursiveIteratorIterator<SegmentIterator>
    *   Iterator for the segment's children.
    */
   public function getIterator(): \RecursiveIteratorIterator {
@@ -206,6 +208,9 @@ class Segment implements \IteratorAggregate, \Countable {
     $this->assertVariableExists($key);
     // Convert to UTF-8 first: htmlspecialchars() below expects UTF-8 input.
     $value = ($charset != 'UTF-8') ? mb_convert_encoding($value ?? '', 'UTF-8', $charset) : $value;
+    if ($value === FALSE) {
+      throw new SegmentException("Could not convert the value of $key from $charset to UTF-8");
+    }
     $value = $encode ? htmlspecialchars((string) ($value ?? ''), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401, 'UTF-8') : ($value ?? '');
     $this->vars[$this->odf->getConfig('DELIMITER_LEFT') . $key . $this->odf->getConfig('DELIMITER_RIGHT')] = str_replace("\n", "<text:line-break/>", $value);
     return $this;
@@ -316,7 +321,7 @@ IMG;
    *
    * @param string $meth
    *   The method name being called.
-   * @param array $args
+   * @param array<int|string, mixed> $args
    *   The arguments passed to the method.
    *
    * @return Segment
@@ -387,7 +392,7 @@ IMG;
   /**
    * Retrieve the segment's variables.
    *
-   * @return array
+   * @return array<string, string>
    *   An array of variables in the segment.
    */
   public function getVars(): array {
