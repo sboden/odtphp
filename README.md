@@ -496,6 +496,12 @@ during my personal time.
 
 ### Upgrade plan
 
+#### From v4.0.0 to v4.0.1
+This is a bugfix release without API changes. Upgrade if your templates use
+table row segments (`[!-- BEGIN row.name --]`): v4.0.0 repeated the rows above
+the segment row, such as the header row, for every item. v4.0.1 writes them
+once, like v3.
+
 #### From v3.x to v4.0.0
 If you only use sboden/odtphp and don't poke around in its internal structures,
 you should be fine simply replacing v3 with v4. The main reason for introducing
@@ -503,8 +509,9 @@ v4 is that you have to consciously do the upgrade, and you have to test.
 
 **Quick upgrade checklist:**
 
-1. Update the constraint in your `composer.json` to `"sboden/odtphp": "^4.0"`
-   and run `composer update sboden/odtphp`.
+1. Update the constraint in your `composer.json` to `"sboden/odtphp": "^4.0.1"`
+   and run `composer update sboden/odtphp`. Skip v4.0.0: it repeats header rows
+   in tables that use row segments (see "From v4.0.0 to v4.0.1" above).
 2. Replace every direct read of `$segment->manifestVars` with
    `$segment->getManifestVars()`.
 3. Replace calls to `setCustomProperty()` with `updateCustomProperty()`
@@ -597,10 +604,10 @@ The full list of changes follows.
   alongside the ASCII `filename=""` fallback. Filenames that contain accented
   characters, spaces, or other non-ASCII content are transmitted correctly to
   modern browsers; legacy clients still receive the sanitised ASCII name.
-- `setImage()`, `setImageMm()`, and `setImagePixel()` (in both `Odf` and
-  `Segment`) no longer suppress PHP warnings with `@` when calling
-  `getimagesize()`. Errors now surface through normal PHP error-handling
-  channels; the failing path is included in the `OdfException` message.
+- `setImage()`, `setImageMm()`, and `setImagePixel()` now include the failing
+  path in the `OdfException` message, and report a missing or unreadable file
+  separately from an invalid image. PHP warnings from `getimagesize()` are
+  still suppressed; the `OdfException` reports the error.
 
 **Performance improvements (transparent):**
 
@@ -624,6 +631,9 @@ The full list of changes follows.
   will now raise a `TypeError`.
 - `Odf::initializeProperties()` removed (was dead code duplicating property
   defaults already set at declaration).
+- `Odf::mergeAndValidateConfig()` removed and replaced by `mergeConfig()`. Both
+  are `private`, so this only affects code that called the old method via
+  reflection.
 
 **New tooling:**
 
@@ -644,20 +654,13 @@ The full list of changes follows.
   The rename makes the semantics explicit: the property must already exist in
   the document — it is *updated*, not created.
 
-- **`Odf::mergeAndValidateConfig()` replaced by `mergeConfig()`.**
-  This is a `private` method, so it only affects subclasses that called it via
-  reflection. The new `mergeConfig()` uses `array_replace()` rather than a
-  manual `foreach` loop and drops the misleading "validate" label (actual
-  validation still happens in `validateTemporaryDirectory()` and
-  `validateZipProxy()`). `mergeAndValidateConfig()` now delegates to
-  `mergeConfig()` and carries a `@deprecated` tag; remove any reflection-based
-  calls that target it.
-
 #### From v3.0.3 to v3.2.0
 There should be no issues upgrading; only new functionality and small bugfixes
 were added.
 
 ### Version History
+- v4.0.1 - 29Dec2026: Fix table row segments that repeated the rows above them,
+  such as the header row, for every item (bug introduced in v4.0.0)
 - v4.0.0 - 01Dec2026: Code quality, correctness, and performance pass,
   including a null-safe Odf::recursiveHtmlspecialchars()
   (see upgrade plan above for the full change list)

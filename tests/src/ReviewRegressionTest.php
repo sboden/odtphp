@@ -301,4 +301,26 @@ class ReviewRegressionTest extends OdtTestCase {
     $this->assertStringNotContainsString('BEGIN departments', $content);
   }
 
+  public function testTableRowSegmentDoesNotRepeatTheHeaderRow(): void {
+    // The table has a header row, then the row with the segment.
+    $odf = new Odf(__DIR__ . '/../../examples/tutorial6.odt', $this->odfPhpZipConfig());
+    $segment = $odf->setSegment('articles');
+    for ($i = 1; $i <= 3; $i++) {
+      $segment->setVars('titreArticle', "Title $i");
+      $segment->setVars('texteArticle', "Text $i");
+      $segment->merge();
+    }
+    $odf->mergeSegment($segment);
+    $out = $this->tmpPath('.odt');
+    $odf->saveToDisk($out);
+
+    $dom = new \DOMDocument();
+    $this->assertTrue($dom->loadXML($this->zipEntry($out, 'content.xml')));
+    $rows = [];
+    foreach ($dom->getElementsByTagNameNS('urn:oasis:names:tc:opendocument:xmlns:table:1.0', 'table-row') as $row) {
+      $rows[] = $row->textContent;
+    }
+    $this->assertSame(['TitreArticle', 'Title 1Text 1', 'Title 2Text 2', 'Title 3Text 3'], $rows);
+  }
+
 }
